@@ -71,8 +71,68 @@ def on_user_update(doc, method):
 	sync_organisation_manager_permission(doc.name)
 
 
-def sync_organisation_manager_permission(user, org_id=None):
-	"""Keep User Permission (User Organization) in sync with Organisation Manager role."""
+def _normalize_org_name(organization):
+	if organization is None:
+		return ""
+	return str(organization).strip()
+
+
+def get_organisation_manager_allowed_orgs(user, org_id=None, metadata_doc=None):
+	"""
+	Organizations an Organisation Manager may access.
+
+	Always includes primary User Metadata.org_id. Extra section orgs come from
+	the allowed_organizations child table (Organisation Manager only).
+	Ninja single-org membership is unchanged.
+	"""
+	if not user:
+		return []
+
+	primary = _normalize_org_name(org_id)
+	extra = []
+
+	if metadata_doc is not None:
+		if not primary:
+			primary = _normalize_org_name(metadata_doc.get("org_id"))
+		for row in metadata_doc.get("allowed_organizations") or []:
+			org = _normalize_org_name(row.get("organization"))
+			if org:
+				extra.append(org)
+	else:
+		if not primary:
+			primary = _normalize_org_name(
+				frappe.db.get_value("User Metadata", user, "org_id")
+			)
+		# Child rows live on the child table even when the parent field is a Custom Field.
+		if frappe.db.exists("DocType", "Organisation Manager Organization"):
+			extra = frappe.get_all(
+				"Organisation Manager Organization",
+				filters={"parent": user, "parenttype": "User Metadata"},
+				pluck="organization",
+				order_by="idx asc",
+			)
+			extra = [_normalize_org_name(org) for org in extra if _normalize_org_name(org)]
+
+	allowed = []
+	seen = set()
+	for org in [primary, *extra]:
+		if not org or org in seen:
+			continue
+		if not frappe.db.exists(USER_ORGANIZATION_DOCTYPE, org):
+			continue
+		seen.add(org)
+		allowed.append(org)
+	return allowed
+
+
+def sync_organisation_manager_permission(user, org_id=None, metadata_doc=None):
+	"""
+	Keep User Permission (User Organization) in sync with Organisation Manager role.
+
+	Organisation Managers may have multiple User Organization permissions (one per
+	allowed section org). Other roles are unchanged; extras are removed when the
+	role is absent.
+	"""
 	if not user or user in ("Administrator", "Guest"):
 		return
 
@@ -81,35 +141,37 @@ def sync_organisation_manager_permission(user, org_id=None):
 		return
 
 	has_role = ORGANISATION_MANAGER_ROLE in roles
-	if org_id is None:
-		org_id = frappe.db.get_value("User Metadata", user, "org_id")
+	desired_orgs = (
+		get_organisation_manager_allowed_orgs(
+			user, org_id=org_id, metadata_doc=metadata_doc
+		)
+		if has_role
+		else []
+	)
+	desired_set = set(desired_orgs)
 
-	desired = org_id if (has_role and org_id) else None
 	existing = frappe.get_all(
 		"User Permission",
 		filters={"user": user, "allow": USER_ORGANIZATION_DOCTYPE},
 		fields=["name", "for_value"],
 	)
 
-	if desired is None:
-		for perm in existing:
-			frappe.delete_doc("User Permission", perm.name, ignore_permissions=True)
-		return
-
-	has_matching = False
+	existing_values = set()
 	for perm in existing:
-		if perm.for_value == desired:
-			has_matching = True
+		if perm.for_value in desired_set:
+			existing_values.add(perm.for_value)
 		else:
 			frappe.delete_doc("User Permission", perm.name, ignore_permissions=True)
 
-	if not has_matching:
+	for org in desired_orgs:
+		if org in existing_values:
+			continue
 		frappe.get_doc(
 			{
 				"doctype": "User Permission",
 				"user": user,
 				"allow": USER_ORGANIZATION_DOCTYPE,
-				"for_value": desired,
+				"for_value": org,
 				"apply_to_all_doctypes": 1,
 			}
 		).insert(ignore_permissions=True)

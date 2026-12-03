@@ -108,6 +108,16 @@ def get_program_actions_start_date(org_id):
 	return getdate(start_date)
 
 
+def get_program_actions_start_date_for_orgs(org_ids):
+	"""Earliest Program.start_date among the given org/program names."""
+	dates = []
+	for org_id in org_ids or []:
+		start_date = get_program_actions_start_date(org_id)
+		if start_date:
+			dates.append(start_date)
+	return min(dates) if dates else None
+
+
 def normalize_organization_filter(organization):
 	"""
 	Normalize organization scope for listing/dashboard APIs.
@@ -120,37 +130,118 @@ def normalize_organization_filter(organization):
 	return str(organization).strip()
 
 
+def normalize_organizations_filter(filters=None):
+	"""
+	Parse filters.organization and/or filters.organizations into a unique list.
+
+	Accepts:
+	- organization: string
+	- organizations: list, JSON string list, or comma-separated string
+	"""
+	filters = filters or {}
+	raw = filters.get("organizations", None)
+	orgs = []
+
+	if raw is None or raw == "":
+		pass
+	elif isinstance(raw, (list, tuple, set)):
+		orgs.extend(raw)
+	elif isinstance(raw, str):
+		text = raw.strip()
+		if text.startswith("["):
+			try:
+				parsed = json.loads(text)
+			except (TypeError, ValueError, json.JSONDecodeError):
+				parsed = None
+			if isinstance(parsed, list):
+				orgs.extend(parsed)
+			else:
+				orgs.extend(part.strip() for part in text.split(",") if part.strip())
+		else:
+			orgs.extend(part.strip() for part in text.split(",") if part.strip())
+
+	single = normalize_organization_filter(filters.get("organization"))
+	if single:
+		orgs.insert(0, single)
+
+	normalized = []
+	seen = set()
+	for org in orgs:
+		name = normalize_organization_filter(org)
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		normalized.append(name)
+	return normalized
+
+
+def selected_organizations_from_filters(filters=None):
+	"""Return organizations list from resolved filters (organizations or organization)."""
+	filters = filters or {}
+	orgs = filters.get("organizations")
+	if isinstance(orgs, (list, tuple)):
+		cleaned = [normalize_organization_filter(org) for org in orgs]
+		return [org for org in cleaned if org]
+	single = normalize_organization_filter(filters.get("organization"))
+	return [single] if single else []
+
+
 def resolve_organization_filters(filters=None, require_organization=False):
 	"""
 	Enforce role-based organization access for organization APIs.
 
-	- System Manager: any org; optional filters.organization unless require_organization
-	- Organisation Manager: forced to User Metadata.org_id for session user
+	- System Manager: any org(s); optional unless require_organization
+	- Organisation Manager: may only access orgs from primary org_id + allowed_organizations;
+	  defaults to all allowed when no filter is sent
 	- Guest / other roles: denied
+
+	Sets filters["organizations"] (list). Also sets filters["organization"] when exactly
+	one org is selected (backward compatible with single-org callers).
 	"""
 	from frappe import _
+	from solve_ninja.doc_events.user import get_organisation_manager_allowed_orgs
 
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	filters = dict(filters or {})
 	roles = set(frappe.get_roles(frappe.session.user))
+	requested = normalize_organizations_filter(filters)
 
 	if SYSTEM_MANAGER_ROLE in roles:
-		if require_organization and not normalize_organization_filter(filters.get("organization")):
+		if require_organization and not requested:
 			frappe.throw(_("Organization filter is required"), frappe.ValidationError)
+		if requested:
+			filters["organizations"] = requested
+			filters["organization"] = requested[0] if len(requested) == 1 else None
+		else:
+			filters.pop("organizations", None)
+			filters.pop("organization", None)
 		return filters
 
 	if ORGANISATION_MANAGER_ROLE in roles:
-		user_org = frappe.db.get_value("User Metadata", frappe.session.user, "org_id")
-		if not user_org:
+		allowed = get_organisation_manager_allowed_orgs(frappe.session.user)
+		if not allowed:
 			frappe.throw(_("No organization assigned to your account"), frappe.PermissionError)
 
-		requested = normalize_organization_filter(filters.get("organization"))
-		if requested and requested != user_org:
-			frappe.throw(_("Not permitted to access other organization data"), frappe.PermissionError)
+		if requested:
+			allowed_set = set(allowed)
+			disallowed = [org for org in requested if org not in allowed_set]
+			if disallowed:
+				frappe.throw(
+					_("Not permitted to access other organization data"),
+					frappe.PermissionError,
+				)
+			selected = requested
+		else:
+			selected = list(allowed)
 
-		filters["organization"] = user_org
+		if require_organization and not selected:
+			frappe.throw(_("Organization filter is required"), frappe.ValidationError)
+
+		filters["allowed_organizations"] = allowed
+		filters["organizations"] = selected
+		filters["organization"] = selected[0] if len(selected) == 1 else None
 		return filters
 
 	frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -164,8 +255,12 @@ def ninja_base_conditions(User, UserMetadata, filters=None):
 		& (UserMetadata.org_id != "")
 		& (UserMetadata.publish_status == "Publish")
 	)
-	if filters.get("organization"):
-		conditions = conditions & (UserMetadata.org_id == filters["organization"])
+	orgs = selected_organizations_from_filters(filters)
+	if orgs:
+		if len(orgs) == 1:
+			conditions = conditions & (UserMetadata.org_id == orgs[0])
+		else:
+			conditions = conditions & (UserMetadata.org_id.isin(orgs))
 	elif not filters.get("include_excluded_orgs"):
 		conditions = conditions & (UserMetadata.org_id.notin(EXCLUDED_ORGS))
 	return conditions
@@ -638,16 +733,17 @@ def _build_org_ninja_order_clause(sort_by, sort_order):
 
 
 def fetch_organization_ninjas(filters, sort_by="total_actions", sort_order="desc"):
-	organization = (filters or {}).get("organization")
-	if not organization:
+	organizations = selected_organizations_from_filters(filters)
+	if not organizations:
 		return []
 
 	sort_by = sort_by or "total_actions"
 	sort_order = sort_order if sort_order in ("asc", "desc") else "desc"
 	sql_sort_by = "total_actions" if sort_by == "skills_count" else sort_by
 	order_clause = _build_org_ninja_order_clause(sql_sort_by, sort_order)
-	actions_from_date = get_program_actions_start_date(organization)
+	actions_from_date = get_program_actions_start_date_for_orgs(organizations)
 
+	placeholders = ", ".join(["%s"] * len(organizations))
 	raw_rows = frappe.db.sql(
 		f"""
 		SELECT
@@ -660,10 +756,10 @@ def fetch_organization_ninjas(filters, sort_by="total_actions", sort_order="desc
 			hours_invested,
 			last_action_date
 		FROM `{NINJA_LISTING_VIEW}`
-		WHERE org_id = %s
+		WHERE org_id IN ({placeholders})
 		ORDER BY {order_clause}
 		""",
-		(organization,),
+		tuple(organizations),
 		as_dict=True,
 	)
 
@@ -1026,10 +1122,35 @@ def _profile_url_xlsx_cell(profile_url):
 	return f'=HYPERLINK("{escaped}", "View Profile")'
 
 
+def _org_name_map_for_export(ninja_rows):
+	"""Resolve User Organization display names for export rows (batched)."""
+	org_ids = []
+	seen = set()
+	for ninja in ninja_rows or []:
+		org_id = normalize_organization_filter(ninja.get("org_id") or ninja.get("org_name"))
+		if not org_id or org_id in seen:
+			continue
+		seen.add(org_id)
+		org_ids.append(org_id)
+
+	if not org_ids:
+		return {}
+
+	name_map = {org_id: org_id for org_id in org_ids}
+	for row in frappe.get_all(
+		"User Organization",
+		filters={"name": ["in", org_ids]},
+		fields=["name", "org_name"],
+	):
+		name_map[row.name] = row.org_name or row.name
+	return name_map
+
+
 def build_org_ninjas_xlsx_rows(ninja_rows):
 	header = [
 		"Rank",
 		"Ninja Name",
+		"Organization",
 		"City",
 		"Last Action Date",
 		"Hours",
@@ -1037,11 +1158,14 @@ def build_org_ninjas_xlsx_rows(ninja_rows):
 		"Skills",
 		"Profile URL",
 	]
+	org_names = _org_name_map_for_export(ninja_rows)
 	rows = [header]
 	for rank, ninja in enumerate(ninja_rows, start=1):
+		org_id = normalize_organization_filter(ninja.get("org_id") or ninja.get("org_name"))
 		rows.append([
 			rank,
 			ninja.get("full_name"),
+			org_names.get(org_id) or org_id or "",
 			ninja.get("city"),
 			ninja.get("last_action_date"),
 			ninja.get("hours_invested"),

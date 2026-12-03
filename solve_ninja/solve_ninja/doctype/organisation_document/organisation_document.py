@@ -7,7 +7,10 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from solve_ninja.api.v1.ninja_query_utils import resolve_organization_filters
+from solve_ninja.api.v1.ninja_query_utils import (
+	resolve_organization_filters,
+	selected_organizations_from_filters,
+)
 
 
 class OrganisationDocument(Document):
@@ -19,7 +22,7 @@ def download_organisation_document(name=None):
 	"""
 	Stream the file linked to an Organisation Document.
 
-	Organisation Managers may only download documents for their assigned org.
+	Organisation Managers may only download documents for their allowed orgs.
 	System Managers may download any organisation document.
 	"""
 	try:
@@ -28,7 +31,7 @@ def download_organisation_document(name=None):
 			frappe.throw(_("Document name is required"), frappe.ValidationError)
 
 		filters = resolve_organization_filters({}, require_organization=False)
-		organization = filters.get("organization")
+		allowed_organizations = selected_organizations_from_filters(filters)
 
 		doc = frappe.db.get_value(
 			"Organisation Document",
@@ -39,7 +42,9 @@ def download_organisation_document(name=None):
 		if not doc:
 			frappe.throw(_("Organisation Document not found"), frappe.DoesNotExistError)
 
-		if organization and doc.org_id != organization:
+		# Organisation Manager: allowed list is always set. System Manager with no
+		# filter keeps unrestricted download behavior.
+		if allowed_organizations and doc.org_id not in allowed_organizations:
 			frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 		if not doc.file:

@@ -55,10 +55,12 @@ def on_save(doc, method):
     
     update_mentor_role(doc)
 
-    if doc.is_new() or doc.has_value_changed("org_id"):
-        from solve_ninja.doc_events.user import sync_organisation_manager_permission
+    # Keep Organisation Manager User Permissions aligned with org_id + allowed_organizations.
+    from solve_ninja.doc_events.user import sync_organisation_manager_permission
 
-        sync_organisation_manager_permission(doc.user, org_id=doc.org_id)
+    sync_organisation_manager_permission(
+        doc.user, org_id=doc.org_id, metadata_doc=doc
+    )
 
 
 def update_mentor_role(doc):

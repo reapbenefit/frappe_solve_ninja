@@ -6,8 +6,9 @@ from samaaja.api.common import custom_response
 from solve_ninja.api.v1.ninja_query_utils import (
 	fetch_event_action_counts_by_user,
 	fetch_org_event_action_metrics,
-	get_program_actions_start_date,
+	get_program_actions_start_date_for_orgs,
 	normalize_organization_filter,
+	normalize_organizations_filter,
 )
 
 VIEW_NAME = "vw_ninja_listing"
@@ -47,6 +48,7 @@ def get_ninja_listing(
 	skills=None,
 	active_time=None,
 	organization=None,
+	organizations=None,
 ):
 	"""
 	Public ninja directory backed by vw_ninja_listing with server-side filters,
@@ -64,11 +66,16 @@ def get_ninja_listing(
 		if active_time == "all":
 			active_time = ""
 
-		organization = normalize_organization_filter(organization)
+		organization_list = normalize_organizations_filter(
+			{"organization": organization, "organizations": organizations}
+		)
+		organization = organization_list[0] if len(organization_list) == 1 else ""
 		# Program-backed orgs only: scope action/hour columns to Program.start_date.
 		# Public directory (no organization) is unchanged and still uses the view as-is.
 		actions_from_date = (
-			get_program_actions_start_date(organization) if organization else None
+			get_program_actions_start_date_for_orgs(organization_list)
+			if organization_list
+			else None
 		)
 
 		where_clause, params = _build_filters(
@@ -77,7 +84,7 @@ def get_ninja_listing(
 			has_actions_only=has_actions_only,
 			skill_titles=skill_titles,
 			active_time=active_time,
-			organization=organization,
+			organizations=organization_list,
 		)
 		order_clause = _build_order_clause(sort_by, sort_order)
 
@@ -89,7 +96,7 @@ def get_ninja_listing(
 			start=start,
 			sort_by=sort_by,
 			sort_order=sort_order,
-			organization=organization,
+			organizations=organization_list,
 			actions_from_date=actions_from_date,
 		)
 
@@ -135,7 +142,10 @@ def get_ninja_listing(
 					"has_actions_only": bool(has_actions_only),
 					"skills": skill_titles,
 					"active_time": active_time or "all",
-					"organization": organization,
+					"organization": organization or (
+						organization_list[0] if len(organization_list) == 1 else ""
+					),
+					"organizations": organization_list,
 					"actions_from_date": str(actions_from_date) if actions_from_date else None,
 					"actions_scoped_to_program_start": bool(actions_from_date),
 				},
@@ -220,6 +230,7 @@ def _fetch_listing_rows(
 	sort_by,
 	sort_order,
 	organization=None,
+	organizations=None,
 	actions_from_date=None,
 ):
 	"""
@@ -229,6 +240,9 @@ def _fetch_listing_rows(
 	totals since Program.start_date. Sorting by actions/hours then uses those
 	scoped totals (in-memory for the filtered org set).
 	"""
+	organization_list = organizations or (
+		[organization] if normalize_organization_filter(organization) else []
+	)
 	select_sql = f"""
 		SELECT
 			user_id,
@@ -279,7 +293,7 @@ def _fetch_listing_rows(
 		_apply_actions_from_date_to_listing_rows(rows, actions_from_date)
 		total_count, _lifetime_hours = _get_listing_aggregates(where_clause, params)
 		action_metrics = fetch_org_event_action_metrics(
-			{"organization": organization},
+			{"organizations": organization_list},
 			actions_from_date,
 		)
 		return rows, total_count, flt(action_metrics.get("total_hours_logged") or 0)
@@ -332,15 +346,20 @@ def _build_filters(
 	skill_titles=None,
 	active_time=None,
 	organization=None,
+	organizations=None,
 ):
 	conditions = ["1=1"]
 	params = []
 	skill_titles = skill_titles or []
 
-	if organization:
+	organization_list = organizations or (
+		[organization] if normalize_organization_filter(organization) else []
+	)
+	if organization_list:
 		# Same scope as get_organization_dashboard: User Metadata.org_id.
-		conditions.append("org_id = %s")
-		params.append(organization)
+		placeholders = ", ".join(["%s"] * len(organization_list))
+		conditions.append(f"org_id IN ({placeholders})")
+		params.extend(organization_list)
 
 	if search:
 		term = f"%{search.strip().lower()}%"
