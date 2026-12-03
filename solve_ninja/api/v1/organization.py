@@ -16,13 +16,14 @@ from solve_ninja.api.v1.ninja_query_utils import (
 	fetch_skills_unlocked_count_by_org,
 	fetch_top_action_types_for_org,
 	fetch_top_ninjas_by_org,
-	get_program_actions_start_date,
+	get_program_actions_start_date_for_orgs,
 	merge_org_stats,
 	normalize_export_format,
 	parse_list_params,
 	parse_organization_request,
 	resolve_organization_filters,
 	sanitize_filename,
+	selected_organizations_from_filters,
 )
 
 
@@ -35,10 +36,21 @@ def _build_organization_results(page_length, start, days, filters):
 	return result, total_count
 
 
+def _organization_display_names(organizations):
+	names = []
+	for org_id in organizations:
+		org_name = frappe.db.get_value("User Organization", org_id, "org_name") or org_id
+		names.append({"org_id": org_id, "org_name": org_name})
+	return names
+
+
 def _build_organization_dashboard_data(days, filters):
 	filters = resolve_organization_filters(filters, require_organization=True)
-	organization = filters.get("organization")
-	actions_from_date = get_program_actions_start_date(organization)
+	organizations = selected_organizations_from_filters(filters)
+	if not organizations:
+		frappe.throw("Organization filter is required", frappe.ValidationError)
+
+	actions_from_date = get_program_actions_start_date_for_orgs(organizations)
 
 	stats = fetch_organization_dashboard_stats(
 		filters, days, actions_from_date=actions_from_date
@@ -50,11 +62,17 @@ def _build_organization_dashboard_data(days, filters):
 	top_action_types = fetch_top_action_types_for_org(
 		filters, actions_from_date=actions_from_date
 	)
-	org_name = frappe.db.get_value("User Organization", organization, "org_name") or organization
+	org_details = _organization_display_names(organizations)
+	primary = org_details[0]
+	if len(org_details) == 1:
+		org_name = primary["org_name"]
+	else:
+		org_name = f"{len(org_details)} organizations"
 
 	return {
-		"org_id": organization,
+		"org_id": primary["org_id"],
 		"org_name": org_name,
+		"organizations": org_details,
 		"stats": stats,
 		"skills_unlocked": skills_unlocked,
 		"remaining_skills_count": remaining_skills_count,
@@ -137,8 +155,8 @@ def export_organization_stats(days=DEFAULT_DAYS, filters=None, format="excel"):
 	"""
 	Export organization dashboard data as Excel, CSV, or PDF.
 
-	Requires filters.organization (User Organization name). Exports summary stats,
-	skills unlocked, and top action types for the scoped organization.
+	Requires filters.organization and/or filters.organizations (User Organization names).
+	Exports summary stats, skills unlocked, and top action types for the scoped org(s).
 
 	Supports GET (query params) and POST (JSON body). POST body overrides query params.
 	format: excel (default), csv, or pdf
@@ -178,15 +196,16 @@ def export_organization_stats(days=DEFAULT_DAYS, filters=None, format="excel"):
 @frappe.whitelist()
 def get_organization_dashboard(days=DEFAULT_DAYS, filters=None):
 	"""
-	Get single-organization dashboard data for partner UI.
+	Get organization dashboard data for partner UI.
 
-	Requires filters.organization (User Organization name). All metrics are scoped
-	to users where User Metadata.org_id matches that organization.
+	Accepts filters.organization and/or filters.organizations (User Organization names).
+	Organisation Managers default to all allowed orgs when no filter is sent.
+	Metrics are scoped to users whose User Metadata.org_id is in the selected set.
 
 	Supports GET (query params) and POST (JSON body). POST body overrides query params.
 
 	POST example:
-	{"days": 30, "filters": {"organization": "Jal Jeevan Mission Assam"}}
+	{"days": 30, "filters": {"organizations": ["Section A", "Section B"]}}
 	"""
 	try:
 		params = parse_organization_request(
@@ -204,6 +223,7 @@ def get_organization_dashboard(days=DEFAULT_DAYS, filters=None):
 			data={
 				"org_id": dashboard_data["org_id"],
 				"org_name": dashboard_data["org_name"],
+				"organizations": dashboard_data.get("organizations") or [],
 				"stats": dashboard_data["stats"],
 				"skills_unlocked": dashboard_data["skills_unlocked"],
 				"remaining_skills_count": dashboard_data["remaining_skills_count"],
@@ -259,12 +279,12 @@ def export_organization_ninjas(
 	Export ninja rows for a scoped organization as Excel, CSV, or PDF.
 
 	Supports GET (query params) and POST (JSON body). POST body overrides query params.
-	Requires filters.organization (User Organization name).
+	Requires filters.organization and/or filters.organizations (User Organization names).
 	format: excel (default), csv, or pdf
 	Filename: SolveNinjas_{PartnerName}_{YYYY-MM-DD}.{xlsx|csv|pdf}
 
 	POST example:
-	{"filters": {"organization": "..."}, "sort_by": "total_actions", "sort_order": "desc", "format": "csv"}
+	{"filters": {"organizations": ["Section A", "Section B"]}, "sort_by": "total_actions", "sort_order": "desc", "format": "csv"}
 	"""
 	try:
 		params = parse_organization_request(
@@ -284,18 +304,24 @@ def export_organization_ninjas(
 		export_format = normalize_export_format(params.get("format", "excel"))
 		sort_by = params.get("sort_by", "total_actions")
 		sort_order = params.get("sort_order", "desc")
-		organization = filters.get("organization")
+		organizations = selected_organizations_from_filters(filters)
+		if not organizations:
+			frappe.throw("Organization filter is required", frappe.ValidationError)
 
 		ninja_rows = fetch_organization_ninjas(filters, sort_by=sort_by, sort_order=sort_order)
 		rows = build_org_ninjas_xlsx_rows(ninja_rows)
-		org_name = sanitize_filename(organization)
+		if len(organizations) == 1:
+			label = organizations[0]
+		else:
+			label = f"{len(organizations)}_organizations"
+		org_name = sanitize_filename(label)
 		filename = f"SolveNinjas_{org_name}_{nowdate()}"
 		build_export_download(
 			rows,
 			filename,
 			sheet_name="Ninjas",
 			export_format=export_format,
-			title=f"SolveNinjas {organization}",
+			title=f"SolveNinjas {label}",
 		)
 	except (frappe.PermissionError, frappe.ValidationError):
 		raise
