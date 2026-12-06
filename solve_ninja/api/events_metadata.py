@@ -1,122 +1,276 @@
+# Copyright (c) 2026, ReapBenefit and contributors
+# For license information, please see license.txt
+
+import json
+
 import frappe
-import io
-import frappe
-import pandas as pd
-from frappe.utils.file_manager import get_file
+from frappe import _
+from frappe.utils import cint, get_url
 
 
-@frappe.whitelist()
-def update_city_state(state: str, city: str, lat_min: float, lat_max: float, lon_min: float, lon_max: float):
-    """
-    Update rows in 'Events Metadata' where latitude/longitude fall within the given bounding box.
+# Fields the owner may change on the Events row (samaaja Events — no schema change).
+EDITABLE_EVENT_FIELDS = (
+	"title",
+	"description",
+	"attachment1",
+	"attachment2",
+	"date_of_action",
+)
 
-    Args:
-        state (str): State name to set
-        city (str): City name to set
-        lat_min (float): Minimum latitude
-        lat_max (float): Maximum latitude
-        lon_min (float): Minimum longitude
-        lon_max (float): Maximum longitude
+# Fields stored on Events Metadata (not on Events).
+EDITABLE_METADATA_FIELDS = ("location",)
 
-    Returns:
-        dict: Summary with affected row count
-    """
-    query = """
-        UPDATE `Events Metadata`
-        SET state = %(state)s,
-            city  = %(city)s
-        WHERE latitude BETWEEN %(lat_min)s AND %(lat_max)s
-          AND longitude BETWEEN %(lon_min)s AND %(lon_max)s
-        RETURNING event_id
-    """
+def _reject_guest():
+	if not frappe.session.user or frappe.session.user == "Guest":
+		frappe.throw(_("Login required"), frappe.PermissionError)
 
-    updated = frappe.db.sql(query, {
-        "state": state,
-        "city": city,
-        "lat_min": lat_min,
-        "lat_max": lat_max,
-        "lon_min": lon_min,
-        "lon_max": lon_max
-    }, as_dict=True)
 
-    frappe.db.commit()
+def _parse_fields(fields):
+	if fields is None:
+		return {}
+	if isinstance(fields, str):
+		fields = json.loads(fields)
+	if not isinstance(fields, dict):
+		frappe.throw(_("fields must be an object"), frappe.ValidationError)
+	return fields
 
-    return {
-        "updated_rows": len(updated),
-        "city": city,
-        "state": state,
-        "event_ids": [r["event_id"] for r in updated]
-    }
 
-@frappe.whitelist()
-def bulk_update_city_state_pandas(file: str = None, csv_text: str = None, dry_run: int = 0):
-    """
-    Bulk update 'Events Metadata' by reading a CSV with pandas and reusing update_city_state().
+def _get_owned_event(event_name):
+	"""Load Events and ensure session user owns it (Events.user)."""
+	if not event_name:
+		frappe.throw(_("Event is required"), frappe.ValidationError)
 
-    CSV must have columns:
-        State, City, Lat_Min, Lat_Max, Lon_Min, Lon_Max
+	if not frappe.db.exists("Events", event_name):
+		frappe.throw(_("Event not found"), frappe.DoesNotExistError)
 
-    Args:
-        file_url (str, optional): Path to file (e.g. '/files/city_bboxes.csv')
-        csv_text (str, optional): Raw CSV content
-        dry_run (int, optional): If 1, simulate only (no DB updates).
+	doc = frappe.get_doc("Events", event_name)
+	if doc.user != frappe.session.user:
+		frappe.throw(_("Not allowed"), frappe.PermissionError)
+	return doc
 
-    Returns:
-        dict: Summary of updates
-    """
-    if not file and not csv_text:
-        raise frappe.ValidationError("Provide either 'file' or 'csv_text'.")
 
-    # Load CSV into pandas DataFrame
-    if file:
-        file = frappe.get_doc("File", file)
-        df = pd.read_csv(file.get_full_path())
-    else:
-        df = pd.read_csv(io.StringIO(csv_text))
+def get_metadata(event_name):
+	"""Return Events Metadata row or None."""
+	if not event_name:
+		return None
+	name = frappe.db.exists("Events Metadata", {"event": event_name})
+	if not name:
+		return None
+	return frappe.get_doc("Events Metadata", name)
 
-    required_cols = ["State", "City", "Lat_Min", "Lat_Max", "Lon_Min", "Lon_Max"]
-    missing = [c for c in required_cols if c not in df.columns]
-    if missing:
-        raise frappe.ValidationError(f"CSV missing required columns: {', '.join(missing)}")
 
-    results, errors = [], []
-    updated_total = 0
+def get_or_create_metadata(event_name, user=None):
+	"""Lazy-create Events Metadata for an event."""
+	existing = get_metadata(event_name)
+	if existing:
+		return existing
 
-    for idx, row in df.iterrows():
-        try:
-            state = str(row["State"]).strip()
-            city = str(row["City"]).strip()
-            lat_min = float(row["Lat_Min"])
-            lat_max = float(row["Lat_Max"])
-            lon_min = float(row["Lon_Min"])
-            lon_max = float(row["Lon_Max"])
+	if not user:
+		user = frappe.db.get_value("Events", event_name, "user")
+	if not user:
+		frappe.throw(_("Event has no owner"), frappe.ValidationError)
 
-            if dry_run:
-                results.append({
-                    "row_index": int(idx),
-                    "state": state,
-                    "city": city,
-                    "simulated": True
-                })
-                continue
+	doc = frappe.get_doc(
+		{
+			"doctype": "Events Metadata",
+			"event": event_name,
+			"user": user,
+			"grid_pinned": 0,
+			"grid_position": 0,
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	return doc
 
-            res = update_city_state(state, city, lat_min, lat_max, lon_min, lon_max)
-            updated_total += res["updated_rows"]
-            results.append({
-                "row_index": int(idx),
-                "state": state,
-                "city": city,
-                "updated_rows": res["updated_rows"],
-                "event_ids": res["event_ids"],
-            })
 
-        except Exception as e:
-            errors.append({"row_index": int(idx), "error": str(e), "row": row.to_dict()})
+def get_metadata_map_for_events(event_ids):
+	"""event_id -> {grid_pinned, location, grid_position} for a batch of events."""
+	if not event_ids:
+		return {}
+	rows = frappe.get_all(
+		"Events Metadata",
+		filters={"event": ["in", list(event_ids)]},
+		fields=["event", "grid_pinned", "location", "grid_position", "modified"],
+	)
+	return {
+		row.event: {
+			"is_pinned": bool(cint(row.grid_pinned)),
+			"location": row.location or "",
+			"grid_position": cint(row.grid_position),
+			"pinned_on": row.modified,
+		}
+		for row in rows
+	}
 
-    return {
-        "total_rows": len(df),
-        "updated_total": updated_total,
-        "dry_run": bool(dry_run),
-        "results": results,
-        "errors": errors,
-    }
+
+def _public_file_url(path):
+	if not path:
+		return None
+	if str(path).startswith("http://") or str(path).startswith("https://"):
+		return path
+	return f"{get_url()}{path}"
+
+
+def _event_public_dict(event_row, meta=None):
+	meta = meta or {}
+	return {
+		"event_id": event_row.name,
+		"title": event_row.title or "",
+		"description": event_row.description or "",
+		"type": event_row.type or "",
+		"category": event_row.category or "",
+		"date_of_action": event_row.date_of_action,
+		"attachment1": _public_file_url(event_row.attachment1),
+		"attachment2": _public_file_url(event_row.attachment2),
+		"hours_invested": event_row.hours_invested,
+		"location": meta.get("location") or "",
+		"grid_position": meta.get("grid_position", 0),
+		"is_pinned": True,
+		"pinned_on": meta.get("pinned_on"),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def update_event(event, fields=None):
+	"""
+	Owner-only basic edit of an Events row (+ optional Events Metadata.location).
+	Does not re-run CMP extract metadata.
+	"""
+	_reject_guest()
+	fields = _parse_fields(fields)
+	doc = _get_owned_event(event)
+
+	changed = False
+	for key in EDITABLE_EVENT_FIELDS:
+		if key not in fields:
+			continue
+		value = fields.get(key)
+		# Allow clearing attachments with empty string / None.
+		if key in ("attachment1", "attachment2") and value in (None,):
+			value = ""
+		setattr(doc, key, value)
+		changed = True
+
+	meta_changed = False
+	meta = None
+	if any(k in fields for k in EDITABLE_METADATA_FIELDS):
+		meta = get_or_create_metadata(doc.name, user=doc.user)
+		if "location" in fields:
+			meta.location = fields.get("location") or ""
+			meta_changed = True
+
+	if not changed and not meta_changed:
+		frappe.throw(_("No editable fields provided"), frappe.ValidationError)
+
+	if changed:
+		doc.flags.ignore_permissions = True
+		# Partial owner edits should not fail if legacy rows miss optional masters.
+		doc.flags.ignore_mandatory = True
+		doc.save()
+
+	if meta_changed and meta:
+		meta.flags.ignore_permissions = True
+		meta.save()
+
+	meta = meta or get_metadata(doc.name)
+	result = doc.as_dict()
+	result["location"] = (meta.location if meta else "") or ""
+	result["is_pinned"] = bool(cint(meta.grid_pinned)) if meta else False
+	return result
+
+
+@frappe.whitelist(methods=["POST"])
+def pin_event(event):
+	"""Pin an owned event to the profile grid. Idempotent."""
+	_reject_guest()
+	doc = _get_owned_event(event)
+	meta = get_or_create_metadata(doc.name, user=doc.user)
+	if not cint(meta.grid_pinned):
+		meta.grid_pinned = 1
+		meta.flags.ignore_permissions = True
+		meta.save()
+	return {"pinned": True, "event": doc.name}
+
+
+@frappe.whitelist(methods=["POST"])
+def unpin_event(event):
+	"""Unpin an owned event from the profile grid. Idempotent."""
+	_reject_guest()
+	doc = _get_owned_event(event)
+	meta = get_metadata(doc.name)
+	if meta and cint(meta.grid_pinned):
+		meta.grid_pinned = 0
+		meta.flags.ignore_permissions = True
+		meta.save()
+	return {"pinned": False, "event": doc.name}
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
+def get_public_pins(username=None, user=None, limit_start=0, limit=20):
+	"""
+	Public list of grid-pinned events for a user (username or User name).
+	Guest-allowed. Never returns email/phone.
+	"""
+	identifier = (username or user or "").strip()
+	if not identifier:
+		frappe.throw(_("username is required"), frappe.ValidationError)
+
+	if frappe.db.exists("User", identifier):
+		user_name = identifier
+	else:
+		user_name = frappe.db.get_value("User", {"username": identifier}, "name")
+
+	if not user_name or user_name in ("Administrator", "Guest"):
+		frappe.throw(_("User not found"), frappe.DoesNotExistError)
+
+	limit_start = cint(limit_start) or 0
+	limit = min(cint(limit) or 20, 50)
+
+	pinned = frappe.get_all(
+		"Events Metadata",
+		filters={"user": user_name, "grid_pinned": 1},
+		fields=["event", "location", "grid_position", "modified"],
+		order_by="grid_position asc, modified desc",
+		start=limit_start,
+		limit=limit,
+	)
+	if not pinned:
+		return {"pins": [], "user": user_name}
+
+	event_ids = [row.event for row in pinned]
+	events = {
+		e.name: e
+		for e in frappe.get_all(
+			"Events",
+			filters={"name": ["in", event_ids], "user": user_name},
+			fields=[
+				"name",
+				"title",
+				"description",
+				"type",
+				"category",
+				"date_of_action",
+				"attachment1",
+				"attachment2",
+				"hours_invested",
+			],
+		)
+	}
+
+	meta_by_event = {
+		row.event: {
+			"location": row.location or "",
+			"grid_position": cint(row.grid_position),
+			"pinned_on": row.modified,
+		}
+		for row in pinned
+	}
+
+	pins = []
+	for row in pinned:
+		event_row = events.get(row.event)
+		if not event_row:
+			continue
+		pins.append(_event_public_dict(event_row, meta_by_event.get(row.event)))
+
+	return {"pins": pins, "user": user_name}

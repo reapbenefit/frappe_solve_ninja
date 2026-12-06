@@ -141,6 +141,12 @@ def on_trash(doc, method=None):
     records = frappe.get_all("Event Source Metadata", filters={"event_id": doc.name})
     for r in records:
         frappe.delete_doc("Event Source Metadata", r.name, force=True)
+    # Remove Events Metadata (pins / location text) when an Events row is hard-deleted.
+    if frappe.db.exists("Events Metadata", doc.name):
+        frappe.delete_doc("Events Metadata", doc.name, ignore_permissions=True, force=True)
+    elif frappe.db.exists("Events Metadata", {"event": doc.name}):
+        meta_name = frappe.db.exists("Events Metadata", {"event": doc.name})
+        frappe.delete_doc("Events Metadata", meta_name, ignore_permissions=True, force=True)
     if doc.user:
         _enqueue_update_ninja_profile(doc.user)
 

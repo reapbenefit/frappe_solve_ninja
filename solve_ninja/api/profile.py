@@ -97,10 +97,17 @@ def _get_user_actions(user_name, since_creation=None, events_user=None):
 	""", tuple(params), as_dict=True)
 
 	highlighted = {'title': '', 'description': ''}
+	from solve_ninja.api.events_metadata import get_metadata_map_for_events
+
+	meta_map = get_metadata_map_for_events([a.event_id for a in actions if a.get("event_id")])
 	for action in actions:
 		action.review_exists = frappe.db.exists("Events Review", {"events": action.event_id, "status": "Accepted"})
 		if action.review_exists:
 			action.review = frappe.get_doc("Events Review", action.review_exists)
+		meta = meta_map.get(action.event_id) or {}
+		action.is_pinned = bool(meta.get("is_pinned"))
+		# Prefer free-text location from Events Metadata for the grid/frontend.
+		action.metadata_location = meta.get("location") or ""
 		if cint(action.highlight):
 			highlighted = {'title': action.title, 'description': action.description}
 
