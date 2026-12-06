@@ -6,6 +6,7 @@ from frappe.utils import pretty_date, cint
 from frappe import _
 from frappe.utils import logger
 from solve_ninja.api.follow import session_follows
+from solve_ninja.api.profile_edit import serialize_portfolio
 from solve_ninja.models.user_portfolio import UserPortfolio
 
 logger.set_log_level("DEBUG")
@@ -21,7 +22,11 @@ def get_user_profile(username=None):
 	user_detail.current_user.is_verified = True if frappe.db.exists("User Review", {"user": user.name, "status": "Accepted"}) else False
 	user_detail.current_user.profile_url = f"{frappe.utils.get_url()}/user-profile/{user.username}"
 	user_detail.current_user.user_image = f"{frappe.utils.get_url()}{user.user_image}" if user.user_image else None
-	
+	user_detail.current_user.banner_image = (
+		f"{frappe.utils.get_url()}{user.banner_image}" if user.get("banner_image") else None
+	)
+	user_detail.current_user.bio = user.get("bio") or ""
+
 	user_detail.ninja_profile, user_detail.user_metadata, partner = get_user_related_docs(user.name)
 	user_detail.current_user.is_logged_in, user_detail.current_user.is_system_manager = get_user_flags(user)
 	user_detail.current_user.is_following = session_follows(user.name)
@@ -30,6 +35,16 @@ def get_user_profile(username=None):
 	user_detail.reviews = get_user_reviews(user.name)
 	user_detail.superheroes = get_user_superheroes(user.name)
 	user_detail.skill_assignment_log = _get_skill_assignment_log(user.name)
+
+	# Additive portfolio fields for profile self-edit (tagline is not User.headline).
+	portfolio = serialize_portfolio(user_detail.user_metadata)
+	user_detail.current_user.tagline = portfolio["tagline"]
+	user_detail.current_user.city = portfolio["city"]
+	user_detail.current_user.state = portfolio["state"]
+	user_detail.experience = portfolio["experience"]
+	user_detail.education = portfolio["education"]
+	user_detail.interests = portfolio["interests"]
+
 	if partner and user_detail.user_metadata:
 		user_detail.current_user.partner = {
 			"partner_name": partner.partner_name if partner.partner_name else "",
