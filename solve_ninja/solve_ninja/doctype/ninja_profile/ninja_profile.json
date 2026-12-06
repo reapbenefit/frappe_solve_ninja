@@ -14,6 +14,8 @@
   "column_break_3h5n7",
   "contributions",
   "hours_invested",
+  "followers_count",
+  "following_count",
   "column_break_qvm9s",
   "wa_id",
   "last_active_date_bot",
@@ -63,6 +65,22 @@
    "fieldname": "hours_invested",
    "fieldtype": "Float",
    "label": "Hours Invested"
+  },
+  {
+   "default": "0",
+   "fieldname": "followers_count",
+   "fieldtype": "Int",
+   "label": "Followers Count",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "following_count",
+   "fieldtype": "Int",
+   "label": "Following Count",
+   "non_negative": 1,
+   "read_only": 1
   },
   {
    "fieldname": "column_break_qvm9s",

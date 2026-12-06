@@ -172,6 +172,7 @@ scheduler_events = {
         "solve_ninja.api.glific_sync.sync_wa_group_members_from_bigquery",
         "solve_ninja.api.glific_sync.provision_missing_users_from_bigquery_incremental",
         "solve_ninja.doc_events.events.update_all_user_headlines_daily",
+        "solve_ninja.doc_events.follow.recount_all_follow_counts",
         "solve_ninja.solve_ninja.doctype.solve_event.solve_event.cleanup_completed_event_keywords",
         "solve_ninja.solve_ninja.doctype.glific_wa_group.glific_wa_group.scheduled_sync_glific_wa_groups_metadata",
     ],
@@ -272,7 +273,11 @@ doc_events = {
     },
     "Energy Point Log": {
         "after_insert": "solve_ninja.doc_events.energy_point_log.handle_energy_point_log"
-    }
+    },
+    "Follow": {
+        "after_insert": "solve_ninja.doc_events.follow.after_insert",
+        "on_trash": "solve_ninja.doc_events.follow.on_trash",
+    },
 }
 
 ignore_links_on_delete = [

@@ -54,6 +54,10 @@ class CustomUser(BaseUser):
 		frappe.db.delete("Energy Point Log", filters={"user": self.name})
 		frappe.db.delete("Workflow Action", filters={"completed_by": self.name})
 		frappe.db.delete("Workflow Action", filters={"user": self.name})
+		# Delete Follow rows and recount peer counters before profile removal
+		from solve_ninja.doc_events.follow import delete_follows_for_user
+
+		delete_follows_for_user(self.name)
 		# Delete Ninja Profile if it exists
 		if frappe.db.exists("Ninja Profile", self.name):
 			frappe.delete_doc("Ninja Profile", self.name, ignore_permissions=True)

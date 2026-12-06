@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import pretty_date, cint
 from frappe import _
 from frappe.utils import logger
+from solve_ninja.api.follow import session_follows
 from solve_ninja.models.user_portfolio import UserPortfolio
 
 logger.set_log_level("DEBUG")
@@ -23,6 +24,7 @@ def get_user_profile(username=None):
 	
 	user_detail.ninja_profile, user_detail.user_metadata, partner = get_user_related_docs(user.name)
 	user_detail.current_user.is_logged_in, user_detail.current_user.is_system_manager = get_user_flags(user)
+	user_detail.current_user.is_following = session_follows(user.name)
 	user_detail.actions, user_detail.current_user.highlighted_action = _get_user_actions(user.name)
 	user_detail.skills, user_detail.current_user.partners = _get_user_badges(user.name)
 	user_detail.reviews = get_user_reviews(user.name)

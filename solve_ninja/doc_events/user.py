@@ -241,6 +241,10 @@ def delete_user_with_related_records(user_email):
 
     # Delete Solve Event Participation records if they exist
     frappe.db.delete("Solve Event Participation", filters={"user": user_name})
+
+    from solve_ninja.doc_events.follow import delete_follows_for_user
+
+    delete_follows_for_user(user_name)
     
     # Delete Ninja Profile if it exists
     if frappe.db.exists("Ninja Profile", user_name):

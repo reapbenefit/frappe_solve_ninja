@@ -6,6 +6,7 @@ from frappe import _
 from frappe.utils import cint, flt, now_datetime
 
 from solve_ninja.doc_events.events import update_ninja_profile
+from solve_ninja.doc_events.follow import merge_follows
 
 
 REASSIGNMENTS = [
@@ -109,6 +110,7 @@ def merge_users(source_user, target_user):
 		user_event_stats_summary = _merge_user_event_stats(source_user, target_user)
 		_reassign_mentor_metadata(source_user, target_user)
 		_merge_profile_documents(source_user, target_user)
+		merge_follows(source_user, target_user)
 		update_ninja_profile(target_user)
 		_disable_source_user(source_user)
 		_add_merge_comments(source_user, target_user)
