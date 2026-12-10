@@ -13,7 +13,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 
 import frappe
 from frappe import _
-from frappe.utils import get_url, getdate
+from frappe.utils import cint, get_url, getdate
 
 
 def reject_guest():
@@ -118,3 +118,116 @@ def format_posted_label(value) -> str:
 		"December",
 	]
 	return f"{day}{suffix} {months[d.month - 1]} {d.year}"
+
+
+# --- Milestone Theme catalog (Event Category → folder) --------------------
+
+UNSURE_THEME_TITLE = "Unsure"
+MILESTONE_THEME_CACHE_KEY = "milestone_theme_catalog_v1"
+
+
+def get_milestone_theme_catalog(*, use_cache: bool = True) -> Dict[str, Any]:
+	"""
+	Active Milestone Theme catalog + Event Category → theme map.
+
+	Returns:
+	  {
+	    "themes": [{id, title, color, icon, sort_order}, ...]  # sorted
+	    "category_to_theme": {event_category_name: theme_id, ...}
+	    "unsure_theme_id": str | None
+	  }
+	"""
+	cache = frappe.cache()
+	if use_cache:
+		cached = cache.get_value(MILESTONE_THEME_CACHE_KEY)
+		if cached:
+			return cached
+
+	if not frappe.db.exists("DocType", "Milestone Theme"):
+		empty = {"themes": [], "category_to_theme": {}, "unsure_theme_id": None}
+		return empty
+
+	theme_rows = frappe.get_all(
+		"Milestone Theme",
+		filters={"is_active": 1},
+		fields=["name", "title", "color", "icon", "sort_order"],
+		order_by="sort_order asc, title asc",
+	)
+	themes = [
+		{
+			"id": row.name,
+			"title": row.title or row.name,
+			"color": row.color or "",
+			"icon": row.icon or "book",
+			"sort_order": cint(row.sort_order),
+		}
+		for row in theme_rows
+	]
+	theme_ids = [t["id"] for t in themes]
+	category_to_theme: Dict[str, str] = {}
+
+	if theme_ids:
+		mapped = frappe.get_all(
+			"Milestone Theme Category",
+			filters={"parent": ["in", theme_ids], "parenttype": "Milestone Theme"},
+			fields=["parent", "event_category"],
+		)
+		for row in mapped:
+			category = (row.event_category or "").strip()
+			if category and category not in category_to_theme:
+				category_to_theme[category] = row.parent
+
+	unsure_theme_id = None
+	for theme in themes:
+		if theme["title"] == UNSURE_THEME_TITLE or theme["id"] == UNSURE_THEME_TITLE:
+			unsure_theme_id = theme["id"]
+			break
+
+	catalog = {
+		"themes": themes,
+		"category_to_theme": category_to_theme,
+		"unsure_theme_id": unsure_theme_id,
+	}
+	if use_cache:
+		cache.set_value(MILESTONE_THEME_CACHE_KEY, catalog, expires_in_sec=300)
+	return catalog
+
+
+def resolve_theme_id_for_category(
+	category: Optional[str],
+	catalog: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+	"""Map an Event Category to a Milestone Theme id; unmapped/blank → Unsure."""
+	catalog = catalog or get_milestone_theme_catalog()
+	category = (category or "").strip()
+	if category and category in catalog["category_to_theme"]:
+		return catalog["category_to_theme"][category]
+	return catalog.get("unsure_theme_id")
+
+
+def skill_counts_by_event_ids(event_ids: Iterable[str]) -> Dict[str, int]:
+	"""
+	Distinct non-blank Auto badge count per event (same rules as skills_by_event_ids).
+	"""
+	ids = [eid for eid in event_ids if eid]
+	if not ids:
+		return {}
+
+	rows = frappe.db.sql(
+		"""
+		SELECT reference_name AS event_id, COUNT(DISTINCT badge) AS skill_count
+		FROM `tabEnergy Point Log`
+		WHERE type = 'Auto'
+			AND IFNULL(reverted, 0) = 0
+			AND reference_doctype = 'Events'
+			AND reference_name IN %(ids)s
+			AND IFNULL(TRIM(badge), '') != ''
+		GROUP BY reference_name
+		""",
+		{"ids": ids},
+		as_dict=True,
+	)
+	counts = {eid: 0 for eid in ids}
+	for row in rows:
+		counts[row.event_id] = cint(row.skill_count)
+	return counts
