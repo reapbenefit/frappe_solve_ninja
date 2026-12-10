@@ -66,22 +66,29 @@ def _hydrate_actions(item_ids: List[str]) -> Dict[str, Dict[str, Any]]:
 	meta_rows = frappe.get_all(
 		"Events Metadata",
 		filters={"event": ["in", item_ids]},
-		fields=["event", "location"],
+		fields=["event", "location", "view_count"],
 	)
-	meta_map = {r.event: (r.location or "") for r in meta_rows}
+	meta_map = {
+		r.event: {"location": r.location or "", "view_count": cint(r.view_count)}
+		for r in meta_rows
+	}
 	authors = fetch_authors({r.user for r in rows if r.user})
 	skills_map = skills_by_event_ids(item_ids)
 	out = {}
 	for row in rows:
 		author = authors.get(row.user) or {}
+		meta = meta_map.get(row.name) or {}
 		image = public_file_url(row.attachment1) or public_file_url(row.attachment2)
+		view_count = cint(meta.get("view_count"))
 		out[row.name] = {
 			"title": row.title or "",
 			"image": image,
 			"date_label": format_posted_label(row.date_of_action or row.creation),
-			"city": meta_map.get(row.name) or "",
+			"city": meta.get("location") or "",
 			"type": row.type or "",
 			"category": row.category or "",
+			"views": view_count,
+			"view_count": view_count,
 			"skills": skills_map.get(row.name) or [],
 			"author": {
 				"full_name": author.get("full_name")

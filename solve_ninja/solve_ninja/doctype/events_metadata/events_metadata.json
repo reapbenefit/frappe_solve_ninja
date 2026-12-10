@@ -10,7 +10,8 @@
   "user",
   "grid_pinned",
   "grid_position",
-  "location"
+  "location",
+  "view_count"
  ],
  "fields": [
   {
@@ -50,6 +51,14 @@
    "fieldname": "location",
    "fieldtype": "Data",
    "label": "Location"
+  },
+  {
+   "default": "0",
+   "fieldname": "view_count",
+   "fieldtype": "Int",
+   "label": "View Count",
+   "non_negative": 1,
+   "description": "Times this action detail was opened (Marketplace Project Views)."
   }
  ],
  "index_web_pages_for_search": 0,

@@ -36,6 +36,12 @@ def get_user_profile(username=None):
 	user_detail.superheroes = get_user_superheroes(user.name)
 	user_detail.skill_assignment_log = _get_skill_assignment_log(user.name)
 
+	from solve_ninja.api.events_metadata import get_project_views_for_user
+
+	user_detail.project_views = get_project_views_for_user(user.name)
+	user_detail.current_user.project_views = user_detail.project_views
+	user_detail.current_user.views = user_detail.project_views
+
 	# Additive portfolio fields for profile self-edit (tagline is not User.headline).
 	portfolio = serialize_portfolio(user_detail.user_metadata)
 	user_detail.current_user.tagline = portfolio["tagline"]
@@ -123,6 +129,8 @@ def _get_user_actions(user_name, since_creation=None, events_user=None):
 		action.is_pinned = bool(meta.get("is_pinned"))
 		# Prefer free-text location from Events Metadata for the grid/frontend.
 		action.metadata_location = meta.get("location") or ""
+		action.views = cint(meta.get("view_count"))
+		action.view_count = action.views
 		if cint(action.highlight):
 			highlighted = {'title': action.title, 'description': action.description}
 

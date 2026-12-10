@@ -186,6 +186,7 @@ def get_milestone_theme_actions(username=None, theme=None, limit=DEFAULT_LIMIT, 
 	for row in page:
 		meta = meta_map.get(row.event_id) or {}
 		location = (meta.get("location") or "").strip() or (row.location_name or "") or ""
+		view_count = cint(meta.get("view_count"))
 		actions.append(
 			{
 				"event_id": row.event_id,
@@ -201,6 +202,8 @@ def get_milestone_theme_actions(username=None, theme=None, limit=DEFAULT_LIMIT, 
 				"location": location,
 				"is_pinned": bool(meta.get("is_pinned")),
 				"grid_position": meta.get("grid_position", 0),
+				"views": view_count,
+				"view_count": view_count,
 				"skills": skills_map.get(row.event_id) or [],
 			}
 		)

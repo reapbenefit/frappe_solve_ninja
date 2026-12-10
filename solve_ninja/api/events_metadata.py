@@ -86,27 +86,77 @@ def get_or_create_metadata(event_name, user=None):
 
 
 def get_metadata_map_for_events(event_ids):
-	"""event_id -> {grid_pinned, location, grid_position} for a batch of events."""
+	"""event_id -> {grid_pinned, location, grid_position, view_count} for a batch of events."""
 	if not event_ids:
 		return {}
 	rows = frappe.get_all(
 		"Events Metadata",
 		filters={"event": ["in", list(event_ids)]},
-		fields=["event", "grid_pinned", "location", "grid_position", "modified"],
+		fields=["event", "grid_pinned", "location", "grid_position", "view_count", "modified"],
 	)
 	return {
 		row.event: {
 			"is_pinned": bool(cint(row.grid_pinned)),
 			"location": row.location or "",
 			"grid_position": cint(row.grid_position),
+			"view_count": cint(row.view_count),
 			"pinned_on": row.modified,
 		}
 		for row in rows
 	}
 
 
+def sum_action_view_counts_for_user(user_name: str) -> int:
+	"""Recompute Project Views from Events Metadata (backfill / repair)."""
+	if not user_name:
+		return 0
+	total = frappe.db.sql(
+		"""
+		SELECT COALESCE(SUM(COALESCE(m.view_count, 0)), 0)
+		FROM `tabEvents Metadata` m
+		INNER JOIN `tabEvents` e ON e.name = m.event
+		WHERE e.user = %s
+		""",
+		(user_name,),
+	)
+	return cint(total[0][0]) if total else 0
+
+
+def get_project_views_for_user(user_name: str) -> int:
+	"""
+	Marketplace Project Views for a user.
+
+	Prefer denormalized Ninja Profile.project_views (same pattern as
+	contributions / hours_invested). Fall back to SUM of action view_count.
+	"""
+	if not user_name:
+		return 0
+	if frappe.db.exists("Ninja Profile", user_name):
+		# Column may be missing only before migrate; treat as 0 then.
+		try:
+			return cint(frappe.db.get_value("Ninja Profile", user_name, "project_views"))
+		except Exception:
+			pass
+	return sum_action_view_counts_for_user(user_name)
+
+
+def _increment_ninja_profile_project_views(user_name: str) -> None:
+	"""Atomic +1 on Ninja Profile.project_views when an action view is counted."""
+	if not user_name or not frappe.db.exists("Ninja Profile", user_name):
+		return
+	frappe.db.sql(
+		"""
+		UPDATE `tabNinja Profile`
+		SET project_views = COALESCE(project_views, 0) + 1
+		WHERE name = %s
+		""",
+		(user_name,),
+	)
+
+
 def _event_public_dict(event_row, meta=None):
 	meta = meta or {}
+	view_count = cint(meta.get("view_count"))
 	return {
 		"event_id": event_row.name,
 		"title": event_row.title or "",
@@ -121,6 +171,56 @@ def _event_public_dict(event_row, meta=None):
 		"grid_position": meta.get("grid_position", 0),
 		"is_pinned": True,
 		"pinned_on": meta.get("pinned_on"),
+		"views": view_count,
+		"view_count": view_count,
+	}
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def record_action_view(event=None, event_id=None):
+	"""
+	Increment view_count when an action detail is opened (any entry path).
+
+	Guest OK. Owner opening their own action does not increment (V1).
+	No refresh dedupe in V1 — atomic increment only.
+	"""
+	event_name = (event or event_id or "").strip()
+	if not event_name:
+		frappe.throw(_("event is required"), frappe.ValidationError)
+
+	owner = frappe.db.get_value("Events", event_name, "user")
+	if not owner:
+		frappe.throw(_("Event not found"), frappe.DoesNotExistError)
+
+	session_user = frappe.session.user if frappe.session.user else "Guest"
+	# Owner self-views do not count toward Project Views.
+	if session_user not in (None, "", "Guest") and session_user == owner:
+		meta = get_or_create_metadata(event_name, user=owner)
+		count = cint(meta.view_count)
+		return {
+			"event_id": event_name,
+			"views": count,
+			"view_count": count,
+			"counted": False,
+		}
+
+	get_or_create_metadata(event_name, user=owner)
+	frappe.db.sql(
+		"""
+		UPDATE `tabEvents Metadata`
+		SET view_count = COALESCE(view_count, 0) + 1
+		WHERE event = %s
+		""",
+		(event_name,),
+	)
+	_increment_ninja_profile_project_views(owner)
+	frappe.db.commit()
+	count = cint(frappe.db.get_value("Events Metadata", {"event": event_name}, "view_count"))
+	return {
+		"event_id": event_name,
+		"views": count,
+		"view_count": count,
+		"counted": True,
 	}
 
 
@@ -223,7 +323,7 @@ def get_public_pins(username=None, user=None, limit_start=0, limit=20):
 	pinned = frappe.get_all(
 		"Events Metadata",
 		filters={"user": user_name, "grid_pinned": 1},
-		fields=["event", "location", "grid_position", "modified"],
+		fields=["event", "location", "grid_position", "view_count", "modified"],
 		order_by="grid_position asc, modified desc",
 		start=limit_start,
 		limit=limit,
@@ -255,6 +355,7 @@ def get_public_pins(username=None, user=None, limit_start=0, limit=20):
 		row.event: {
 			"location": row.location or "",
 			"grid_position": cint(row.grid_position),
+			"view_count": cint(row.view_count),
 			"pinned_on": row.modified,
 		}
 		for row in pinned

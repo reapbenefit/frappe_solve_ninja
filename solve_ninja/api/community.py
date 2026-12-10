@@ -94,6 +94,7 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 		meta = meta_map.get(row.event_id) or {}
 		location = (meta.get("location") or "").strip() or (row.location_name or "") or ""
 
+		view_count = cint((meta or {}).get("view_count"))
 		actions.append(
 			{
 				"event_id": row.event_id,
@@ -106,6 +107,8 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 				"attachment1": public_file_url(row.attachment1),
 				"attachment2": public_file_url(row.attachment2),
 				"location": location,
+				"views": view_count,
+				"view_count": view_count,
 				"author": {
 					"username": author_doc.username,
 					"full_name": author_doc.full_name or "",

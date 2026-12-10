@@ -89,6 +89,10 @@ def update_ninja_profile(user: str):
         total_hours = 0
         total_events = 0
 
+    from solve_ninja.api.events_metadata import sum_action_view_counts_for_user
+
+    total_project_views = sum_action_view_counts_for_user(user)
+
     if frappe.db.exists("Ninja Profile", user):
         # Retry logic for database update to handle transient errors
         max_retries = 3
@@ -102,6 +106,7 @@ def update_ninja_profile(user: str):
                     {
                         "hours_invested": total_hours,
                         "contributions": total_events,
+                        "project_views": total_project_views,
                         "last_action": _last_event_name_for_user(user),
                     }
                 )
