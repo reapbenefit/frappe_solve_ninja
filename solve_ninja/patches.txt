@@ -29,3 +29,4 @@ solve_ninja.patches.add_dashboard_title_to_user_metadata
 solve_ninja.patches.add_profile_portfolio_fields_to_user_metadata
 solve_ninja.patches.add_events_date_of_action_feed_index
 solve_ninja.patches.seed_milestone_themes
+solve_ninja.patches.add_onboarding_interests_to_user_metadata
