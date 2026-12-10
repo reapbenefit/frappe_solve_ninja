@@ -80,6 +80,11 @@ class TestSavedItem(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.delete("Saved Item", {"user": ["in", [self.viewer.name, self.owner.name]]})
 		for name in (self.action.name,):
+			if name and name != "__deleted__":
+				frappe.db.delete(
+					"Energy Point Log",
+					{"reference_doctype": "Events", "reference_name": name},
+				)
 			if frappe.db.exists("Events Metadata", {"event": name}):
 				meta = frappe.db.get_value("Events Metadata", {"event": name}, "name")
 				if meta:
@@ -153,11 +158,42 @@ class TestSavedItem(IntegrationTestCase):
 		self.assertEqual(by_id[self.action.name]["title"], "Owner milestone")
 		self.assertEqual(by_id[self.meetup.name]["title"], "Community meetup")
 		self.assertIn("username", by_id[self.action.name]["author"])
+		self.assertEqual(by_id[self.action.name].get("skills"), [])
+		self.assertEqual(by_id[self.meetup.name].get("skills"), [])
 
 		only_actions = saved_api.list_saved(item_type="action")
 		self.assertTrue(all(r["item_type"] == "action" for r in only_actions["items"]))
 		only_events = saved_api.list_saved(item_type="event")
 		self.assertTrue(all(r["item_type"] == "event" for r in only_events["items"]))
+
+	def test_list_saved_action_includes_skills(self):
+		frappe.set_user("Administrator")
+		log = frappe.get_doc(
+			{
+				"doctype": "Energy Point Log",
+				"user": self.owner.name,
+				"type": "Auto",
+				"reverted": 0,
+				"points": 10,
+				"reference_doctype": "Events",
+				"reference_name": self.action.name,
+				"badge": "Data Orientation",
+				"reason": "saved shelf skill",
+			}
+		)
+		log.flags.ignore_permissions = True
+		log.flags.ignore_mandatory = True
+		log.insert()
+		frappe.db.commit()
+
+		frappe.set_user(self.viewer.name)
+		saved_api.save(item_type="action", item_id=self.action.name)
+		result = saved_api.list_saved(item_type="action")
+		by_id = {row["item_id"]: row for row in result["items"]}
+		self.assertEqual(
+			by_id[self.action.name]["skills"],
+			[{"name": "Data Orientation", "label": "Data Orientation"}],
+		)
 
 	def test_list_omits_deleted_targets(self):
 		action_name = self.action.name

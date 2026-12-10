@@ -5,11 +5,19 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 
 import frappe
 from frappe import _
-from frappe.utils import cint, format_datetime, get_url, getdate
+from frappe.utils import cint, format_datetime
+
+from solve_ninja.api.marketplace_utils import (
+	fetch_authors,
+	format_posted_label,
+	public_file_url,
+	reject_guest,
+	skills_by_event_ids,
+)
 
 DOCTYPE = "Saved Item"
 ITEM_TYPE_DOCTYPE = {
@@ -18,19 +26,6 @@ ITEM_TYPE_DOCTYPE = {
 }
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
-
-
-def _reject_guest():
-	if not frappe.session.user or frappe.session.user == "Guest":
-		frappe.throw(_("Login required"), frappe.PermissionError)
-
-
-def _public_file_url(path: Optional[str]) -> Optional[str]:
-	if not path:
-		return None
-	if str(path).startswith("http://") or str(path).startswith("https://"):
-		return path
-	return f"{get_url()}{path}"
 
 
 def _normalize_item(item_type: Optional[str], item_id: Optional[str]):
@@ -47,48 +42,6 @@ def _assert_target_exists(item_type: str, item_id: str):
 	target_dt = ITEM_TYPE_DOCTYPE[item_type]
 	if not frappe.db.exists(target_dt, item_id):
 		frappe.throw(_("{0} not found").format(target_dt), frappe.DoesNotExistError)
-
-
-def _format_posted_label(value) -> str:
-	if not value:
-		return ""
-	d = getdate(value)
-	day = d.day
-	suffix = (
-		"st"
-		if day % 10 == 1 and day != 11
-		else "nd"
-		if day % 10 == 2 and day != 12
-		else "rd"
-		if day % 10 == 3 and day != 13
-		else "th"
-	)
-	months = [
-		"January",
-		"February",
-		"March",
-		"April",
-		"May",
-		"June",
-		"July",
-		"August",
-		"September",
-		"October",
-		"November",
-		"December",
-	]
-	return f"{day}{suffix} {months[d.month - 1]} {d.year}"
-
-
-def _fetch_authors(user_ids: Set[str]) -> Dict[str, Dict[str, Any]]:
-	if not user_ids:
-		return {}
-	rows = frappe.get_all(
-		"User",
-		filters={"name": ["in", list(user_ids)]},
-		fields=["name", "username", "full_name", "first_name", "user_image"],
-	)
-	return {row.name: row for row in rows}
 
 
 def _hydrate_actions(item_ids: List[str]) -> Dict[str, Dict[str, Any]]:
@@ -116,25 +69,27 @@ def _hydrate_actions(item_ids: List[str]) -> Dict[str, Dict[str, Any]]:
 		fields=["event", "location"],
 	)
 	meta_map = {r.event: (r.location or "") for r in meta_rows}
-	authors = _fetch_authors({r.user for r in rows if r.user})
+	authors = fetch_authors({r.user for r in rows if r.user})
+	skills_map = skills_by_event_ids(item_ids)
 	out = {}
 	for row in rows:
 		author = authors.get(row.user) or {}
-		image = _public_file_url(row.attachment1) or _public_file_url(row.attachment2)
+		image = public_file_url(row.attachment1) or public_file_url(row.attachment2)
 		out[row.name] = {
 			"title": row.title or "",
 			"image": image,
-			"date_label": _format_posted_label(row.date_of_action or row.creation),
+			"date_label": format_posted_label(row.date_of_action or row.creation),
 			"city": meta_map.get(row.name) or "",
 			"type": row.type or "",
 			"category": row.category or "",
+			"skills": skills_map.get(row.name) or [],
 			"author": {
 				"full_name": author.get("full_name")
 				or author.get("first_name")
 				or author.get("username")
 				or "",
 				"username": author.get("username") or "",
-				"user_image": _public_file_url(author.get("user_image")),
+				"user_image": public_file_url(author.get("user_image")),
 			},
 		}
 	return out
@@ -159,29 +114,29 @@ def _hydrate_events(item_ids: List[str]) -> Dict[str, Dict[str, Any]]:
 			"creation",
 		],
 	)
-	authors = _fetch_authors({r.owner for r in rows if r.owner})
+	authors = fetch_authors({r.owner for r in rows if r.owner})
 	out = {}
 	for row in rows:
 		author = authors.get(row.owner) or {}
-		date_src = row.start_date_time or row.creation
 		out[row.name] = {
 			"title": row.title or "",
-			"image": _public_file_url(row.cover_image),
+			"image": public_file_url(row.cover_image),
 			"date_label": (
 				format_datetime(row.start_date_time)
 				if row.start_date_time
-				else _format_posted_label(row.creation)
+				else format_posted_label(row.creation)
 			),
 			"city": row.city or "",
 			"type": row.type or "",
 			"mode": row.mode or "",
+			"skills": [],
 			"author": {
 				"full_name": author.get("full_name")
 				or author.get("first_name")
 				or author.get("username")
 				or "",
 				"username": author.get("username") or "",
-				"user_image": _public_file_url(author.get("user_image")),
+				"user_image": public_file_url(author.get("user_image")),
 			},
 		}
 	return out
@@ -190,7 +145,7 @@ def _hydrate_events(item_ids: List[str]) -> Dict[str, Dict[str, Any]]:
 @frappe.whitelist(methods=["POST"])
 def save(item_type=None, item_id=None):
 	"""Save an action (Events) or event (Solve Event) to the session user's shelf. Idempotent."""
-	_reject_guest()
+	reject_guest()
 	item_type, item_id = _normalize_item(item_type, item_id)
 	_assert_target_exists(item_type, item_id)
 
@@ -252,7 +207,7 @@ def save(item_type=None, item_id=None):
 @frappe.whitelist(methods=["POST"])
 def unsave(item_type=None, item_id=None):
 	"""Remove a saved item from the session user's shelf. Idempotent hard delete."""
-	_reject_guest()
+	reject_guest()
 	item_type, item_id = _normalize_item(item_type, item_id)
 
 	user = frappe.session.user
@@ -272,7 +227,7 @@ def unsave(item_type=None, item_id=None):
 @frappe.whitelist(methods=["GET", "POST"])
 def is_saved(item_type=None, item_id=None):
 	"""Whether the session user has saved this item."""
-	_reject_guest()
+	reject_guest()
 	item_type, item_id = _normalize_item(item_type, item_id)
 	return {
 		"is_saved": bool(
@@ -298,7 +253,7 @@ def list_saved(item_type=None, limit_start=0, limit=DEFAULT_LIMIT):
 
 	Named list_saved (not list) so the module does not shadow Python's builtin list().
 	"""
-	_reject_guest()
+	reject_guest()
 	user = frappe.session.user
 
 	limit_start = max(cint(limit_start) or 0, 0)
@@ -345,6 +300,7 @@ def list_saved(item_type=None, limit_start=0, limit=DEFAULT_LIMIT):
 				"type": payload.get("type") or "",
 				"category": payload.get("category") or "",
 				"mode": payload.get("mode") or "",
+				"skills": payload.get("skills") or [],
 				"author": payload.get("author") or {},
 			}
 		)

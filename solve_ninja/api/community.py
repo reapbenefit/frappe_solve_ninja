@@ -6,23 +6,19 @@ Community marketplace feed APIs (public actions across users).
 """
 
 import frappe
-from frappe import _
-from frappe.utils import cint, get_url
+from frappe.utils import cint
 
 from solve_ninja.api.events_metadata import get_metadata_map_for_events
+from solve_ninja.api.marketplace_utils import (
+	fetch_authors,
+	public_file_url,
+	skills_by_event_ids,
+)
 
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
 DESCRIPTION_MAX_LEN = 280
-
-
-def _public_file_url(path):
-	if not path:
-		return None
-	if str(path).startswith("http://") or str(path).startswith("https://"):
-		return path
-	return f"{get_url()}{path}"
 
 
 def _truncate(text, max_len=DESCRIPTION_MAX_LEN):
@@ -32,18 +28,6 @@ def _truncate(text, max_len=DESCRIPTION_MAX_LEN):
 	if len(text) <= max_len:
 		return text
 	return text[: max_len - 1].rstrip() + "…"
-
-
-def _fetch_authors(user_ids):
-	"""Batch-load public author fields for Events.user values."""
-	if not user_ids:
-		return {}
-	rows = frappe.get_all(
-		"User",
-		filters={"name": ["in", list(user_ids)], "enabled": 1},
-		fields=["name", "username", "full_name", "first_name", "user_image"],
-	)
-	return {row.name: row for row in rows}
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
@@ -57,6 +41,7 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 	Returns lean card fields for Community Actions + links:
 	- event_id → action detail
 	- author.username → /m/profile/:username
+	- skills → badges unlocked for that action (from Energy Point Log)
 	"""
 	limit_start = max(cint(limit_start) or 0, 0)
 	limit = min(max(cint(limit) or DEFAULT_LIMIT, 1), MAX_LIMIT)
@@ -94,7 +79,11 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 
 	event_ids = [row.event_id for row in rows]
 	meta_map = get_metadata_map_for_events(event_ids)
-	authors = _fetch_authors({row.author_user for row in rows if row.author_user})
+	authors = fetch_authors(
+		{row.author_user for row in rows if row.author_user},
+		enabled_only=True,
+	)
+	skills_map = skills_by_event_ids(event_ids)
 
 	actions = []
 	for row in rows:
@@ -114,15 +103,16 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 				"category": row.category or "",
 				"date_of_action": row.date_of_action,
 				"creation": row.creation,
-				"attachment1": _public_file_url(row.attachment1),
-				"attachment2": _public_file_url(row.attachment2),
+				"attachment1": public_file_url(row.attachment1),
+				"attachment2": public_file_url(row.attachment2),
 				"location": location,
 				"author": {
 					"username": author_doc.username,
 					"full_name": author_doc.full_name or "",
 					"first_name": author_doc.first_name or "",
-					"user_image": _public_file_url(author_doc.user_image),
+					"user_image": public_file_url(author_doc.user_image),
 				},
+				"skills": skills_map.get(row.event_id) or [],
 			}
 		)
 

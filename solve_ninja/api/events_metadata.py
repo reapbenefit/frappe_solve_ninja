@@ -5,7 +5,9 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_url
+from frappe.utils import cint
+
+from solve_ninja.api.marketplace_utils import public_file_url
 
 
 # Fields the owner may change on the Events row (samaaja Events — no schema change).
@@ -103,14 +105,6 @@ def get_metadata_map_for_events(event_ids):
 	}
 
 
-def _public_file_url(path):
-	if not path:
-		return None
-	if str(path).startswith("http://") or str(path).startswith("https://"):
-		return path
-	return f"{get_url()}{path}"
-
-
 def _event_public_dict(event_row, meta=None):
 	meta = meta or {}
 	return {
@@ -120,8 +114,8 @@ def _event_public_dict(event_row, meta=None):
 		"type": event_row.type or "",
 		"category": event_row.category or "",
 		"date_of_action": event_row.date_of_action,
-		"attachment1": _public_file_url(event_row.attachment1),
-		"attachment2": _public_file_url(event_row.attachment2),
+		"attachment1": public_file_url(event_row.attachment1),
+		"attachment2": public_file_url(event_row.attachment2),
 		"hours_invested": event_row.hours_invested,
 		"location": meta.get("location") or "",
 		"grid_position": meta.get("grid_position", 0),

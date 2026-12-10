@@ -74,6 +74,10 @@ class TestCommunityPublicActions(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		for event in (self.event_old.name, self.event_new.name):
+			frappe.db.delete(
+				"Energy Point Log",
+				{"reference_doctype": "Events", "reference_name": event},
+			)
 			if frappe.db.exists("Events Metadata", {"event": event}):
 				name = frappe.db.exists("Events Metadata", {"event": event})
 				frappe.delete_doc("Events Metadata", name, ignore_permissions=True, force=True)
@@ -109,9 +113,42 @@ class TestCommunityPublicActions(IntegrationTestCase):
 		self.assertNotIn("user", newer["author"])
 		self.assertLessEqual(len(newer["description"]), 280)
 		self.assertTrue(newer["description"].endswith("…"))
+		self.assertEqual(newer.get("skills"), [])
 
 		older = by_id[self.event_old.name]
 		self.assertTrue(str(older["attachment1"]).endswith("/files/old.png"))
+		self.assertEqual(older.get("skills"), [])
+
+	def test_skills_from_energy_point_log(self):
+		frappe.set_user("Administrator")
+		log = frappe.get_doc(
+			{
+				"doctype": "Energy Point Log",
+				"user": self.user_b.name,
+				"type": "Auto",
+				"reverted": 0,
+				"points": 10,
+				"reference_doctype": "Events",
+				"reference_name": self.event_new.name,
+				"badge": "Data Orientation",
+				"reason": "test skill",
+			}
+		)
+		log.flags.ignore_permissions = True
+		log.flags.ignore_mandatory = True
+		log.insert()
+		frappe.db.commit()
+
+		frappe.set_user("Guest")
+		result = get_public_actions(limit_start=0, limit=20)
+		by_id = {row["event_id"]: row for row in self._ours(result)}
+		newer = by_id[self.event_new.name]
+		self.assertEqual(
+			newer["skills"],
+			[{"name": "Data Orientation", "label": "Data Orientation"}],
+		)
+		older = by_id[self.event_old.name]
+		self.assertEqual(older["skills"], [])
 
 	def test_order_newest_date_first(self):
 		frappe.set_user("Guest")

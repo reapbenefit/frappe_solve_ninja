@@ -6,8 +6,13 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Set
 
 import frappe
-from frappe.utils import cint, get_url, getdate, now_datetime
+from frappe.utils import cint, getdate, now_datetime
 
+from solve_ninja.api.marketplace_utils import (
+	fetch_authors,
+	format_posted_label,
+	public_file_url,
+)
 from solve_ninja.models.result import Result
 
 REQUEST_DOCTYPE = "Community Help Request"
@@ -238,7 +243,7 @@ class CommunityHelpManager:
 			interested_ids = cls._active_interest_request_ids(
 				viewer, [row.name for row in rows]
 			)
-			authors = cls._fetch_authors({row.user for row in rows if row.user})
+			authors = fetch_authors({row.user for row in rows if row.user})
 
 			items = [
 				cls._serialize_request(
@@ -432,7 +437,7 @@ class CommunityHelpManager:
 				fields=["name", "user", "how_can_help", "status", "creation"],
 				order_by="creation desc",
 			)
-			authors = cls._fetch_authors({row.user for row in rows if row.user})
+			authors = fetch_authors({row.user for row in rows if row.user})
 			items = []
 			for row in rows:
 				author = authors.get(row.user) or {}
@@ -447,7 +452,7 @@ class CommunityHelpManager:
 							"username": author.get("username") or "",
 							"full_name": author.get("full_name") or "",
 							"first_name": author.get("first_name") or "",
-							"user_image": cls._public_file_url(author.get("user_image")),
+							"user_image": public_file_url(author.get("user_image")),
 						},
 					}
 				)
@@ -578,62 +583,12 @@ class CommunityHelpManager:
 		return bool(roles.intersection({"System Manager", "Administrator", "Mentorship Manager"}))
 
 	@staticmethod
-	def _public_file_url(path: Optional[str]) -> Optional[str]:
-		if not path:
-			return None
-		if str(path).startswith("http://") or str(path).startswith("https://"):
-			return path
-		return f"{get_url()}{path}"
-
-	@staticmethod
-	def _format_posted_label(creation) -> str:
-		if not creation:
-			return ""
-		d = getdate(creation)
-		day = d.day
-		suffix = (
-			"st"
-			if day % 10 == 1 and day != 11
-			else "nd"
-			if day % 10 == 2 and day != 12
-			else "rd"
-			if day % 10 == 3 and day != 13
-			else "th"
-		)
-		months = [
-			"January",
-			"February",
-			"March",
-			"April",
-			"May",
-			"June",
-			"July",
-			"August",
-			"September",
-			"October",
-			"November",
-			"December",
-		]
-		return f"{day}{suffix} {months[d.month - 1]} {d.year}"
-
-	@staticmethod
 	def _split_paras(text: Optional[str]) -> List[str]:
 		raw = (text or "").strip()
 		if not raw:
 			return []
 		parts = [p.strip() for p in raw.replace("\r\n", "\n").split("\n\n") if p.strip()]
 		return parts or [raw]
-
-	@classmethod
-	def _fetch_authors(cls, user_ids: Set[str]) -> Dict[str, Dict[str, Any]]:
-		if not user_ids:
-			return {}
-		rows = frappe.get_all(
-			"User",
-			filters={"name": ["in", list(user_ids)]},
-			fields=["name", "username", "full_name", "first_name", "user_image"],
-		)
-		return {row.name: row for row in rows}
 
 	@classmethod
 	def _active_interest_request_ids(cls, viewer: str, request_ids: List[str]) -> Set[str]:
@@ -664,7 +619,7 @@ class CommunityHelpManager:
 		name = get("name")
 		user = get("user")
 		creation = get("creation")
-		authors = authors or cls._fetch_authors({user} if user else set())
+		authors = authors or fetch_authors({user} if user else set())
 		author_doc = authors.get(user) or {}
 
 		if interested_ids is None:
@@ -682,8 +637,8 @@ class CommunityHelpManager:
 		images = [
 			url
 			for url in (
-				cls._public_file_url(get("attachment1")),
-				cls._public_file_url(get("attachment2")),
+				public_file_url(get("attachment1")),
+				public_file_url(get("attachment2")),
 			)
 			if url
 		]
@@ -709,15 +664,15 @@ class CommunityHelpManager:
 			"author_username": author_doc.get("username") or "",
 			"author_user": user,
 			"postedOn": posted_on,
-			"postedLabel": cls._format_posted_label(creation),
+			"postedLabel": format_posted_label(creation),
 			"city": get("city") or "",
 			"state": get("state") or "",
 			"status": get("status") or "",
 			"responded": bool(i_am_interested),
 			"i_am_interested": bool(i_am_interested),
 			"images": images,
-			"attachment1": cls._public_file_url(get("attachment1")),
-			"attachment2": cls._public_file_url(get("attachment2")),
+			"attachment1": public_file_url(get("attachment1")),
+			"attachment2": public_file_url(get("attachment2")),
 			"scope": scope,
 			"creation": creation,
 		}
