@@ -178,6 +178,7 @@ scheduler_events = {
     ],
     "hourly_long": [
         "solve_ninja.services.user.user_manager.generate_user_summary_scheduler_",
+        "solve_ninja.services.badge_lines.generate_pending_badge_lines",
     ],
 #	"weekly": [
 #		"solve_ninja.tasks.weekly"

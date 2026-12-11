@@ -167,11 +167,47 @@ def is_reasoning_model(model: str) -> bool:
         "o1-2024-12-17",
     ]
 
-@backoff.on_exception(backoff.expo, Exception, max_tries=5, factor=2)
-async def run_llm_responses_with_instructor(
+
+def _sends_temperature(model: str) -> bool:
+    """GPT-5 and reasoning models reject a fixed temperature."""
+    if is_reasoning_model(model):
+        return False
+    return not (model or "").startswith("gpt-5")
+
+
+def _token_counts(parsed) -> tuple[int | None, int | None]:
+    raw = getattr(parsed, "_raw_response", None)
+    usage = getattr(raw, "usage", None) if raw is not None else None
+    if usage is None:
+        return None, None
+    input_tokens = getattr(usage, "input_tokens", None)
+    if input_tokens is None:
+        input_tokens = getattr(usage, "prompt_tokens", None)
+    output_tokens = getattr(usage, "output_tokens", None)
+    if output_tokens is None:
+        output_tokens = getattr(usage, "completion_tokens", None)
+    return input_tokens, output_tokens
+
+
+def _log_token_counts(parsed, model_name: str, attempt: int) -> None:
+    input_tokens, output_tokens = _token_counts(parsed)
+    frappe.logger("badge_lines", allow_site=True).info(
+        "model=%s attempt=%s input_tokens=%s output_tokens=%s",
+        model_name,
+        attempt,
+        input_tokens,
+        output_tokens,
+    )
+
+
+async def _run_llm_responses_once(
     input: List,
     response_model: Type[BaseAIModel],
-    **kwargs,
+    *,
+    model_name: str,
+    log_usage: bool,
+    attempt: int,
+    call_kwargs: dict,
 ):
     api_key = AIManager.get_api_key()
     if not api_key:
@@ -179,24 +215,51 @@ async def run_llm_responses_with_instructor(
     os.environ["OPENAI_API_KEY"] = api_key
 
     client = instructor.from_provider(
-        model=f"openai/{AIManager.DEFAULT_MODEL}",
+        model=f"openai/{model_name}",
         mode=AIManager.MODE,
         async_client=True,
     )
 
     model_kwargs = {}
-
-    if not is_reasoning_model(AIManager.DEFAULT_MODEL):
+    if _sends_temperature(model_name):
         model_kwargs["temperature"] = 0
+    model_kwargs.update(call_kwargs)
 
-    model_kwargs.update(kwargs)
-
-    return await client.responses.create(
+    parsed = await client.responses.create(
         input=input,
         max_output_tokens=AIManager.MAX_OUTPUT_TOKENS,
         response_model=response_model,
         store=True,
         **model_kwargs,
     )
+    if log_usage:
+        _log_token_counts(parsed, model_name, attempt)
+    return parsed
+
+
+async def run_llm_responses_with_instructor(
+    input: List,
+    response_model: Type[BaseAIModel],
+    **kwargs,
+):
+    """Call the model. max_tries defaults to 5 so existing callers keep their retries."""
+    max_tries = int(kwargs.pop("max_tries", 5) or 5)
+    log_usage = bool(kwargs.pop("log_usage", False))
+    model_name = kwargs.pop("model", None) or AIManager.DEFAULT_MODEL
+    attempt = {"n": 0}
+
+    @backoff.on_exception(backoff.expo, Exception, max_tries=max_tries, factor=2)
+    async def _attempt():
+        attempt["n"] += 1
+        return await _run_llm_responses_once(
+            input,
+            response_model,
+            model_name=model_name,
+            log_usage=log_usage,
+            attempt=attempt["n"],
+            call_kwargs=kwargs,
+        )
+
+    return await _attempt()
 
 

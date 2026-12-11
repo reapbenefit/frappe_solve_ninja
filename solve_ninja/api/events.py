@@ -236,6 +236,15 @@ def create_events():
         else:
             return custom_response(message=_("Unsupported method"), status_code=405, error=True)
 
+        # After every badge in this request is inserted, and before the response.
+        # The job is sent only once this commit succeeds. A queue failure stays here.
+        try:
+            from solve_ninja.services.badge_lines import queue_badge_lines
+
+            queue_badge_lines(doc.name)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), f"Badge lines queue failed for {doc.name}")
+
         frappe.db.commit()
 
         result = doc.as_dict()
