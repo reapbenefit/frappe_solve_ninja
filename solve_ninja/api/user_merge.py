@@ -446,6 +446,12 @@ def _merge_user_fields(source_user, target_user):
 			updated = True
 
 	if updated:
+		# Older samaaja hooks unconditionally read these optional fields, while
+		# some sites do not have the corresponding User custom fields.
+		if not target_doc.meta.has_field("headline"):
+			target_doc.headline = None
+		if not target_doc.meta.has_field("banner_image"):
+			target_doc.banner_image = None
 		target_doc.flags.ignore_permissions = True
 		target_doc.save(ignore_permissions=True)
 
