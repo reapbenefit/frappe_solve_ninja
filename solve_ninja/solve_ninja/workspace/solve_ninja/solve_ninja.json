@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\":\"sn_hdr\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Solve Ninja</span>\",\"col\":12}},{\"id\":\"sc_program\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Program\",\"col\":3}},{\"id\":\"sc_solve_event\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Solve Event\",\"col\":3}},{\"id\":\"sc_ninja\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Ninja Profile\",\"col\":3}},{\"id\":\"sc_glific\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Glific Group\",\"col\":3}},{\"id\":\"sc_mentorship\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Mentorship Request\",\"col\":3}},{\"id\":\"sc_campaign\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Campaign Template\",\"col\":3}},{\"id\":\"sc_settings\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Solve Ninja Settings\",\"col\":3}},{\"id\":\"sc_manage_cohort\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Manage Cohort\",\"col\":3}}]",
+ "content": "[{\"id\":\"sn_hdr\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Solve Ninja</span>\",\"col\":12}},{\"id\":\"sc_program\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Program\",\"col\":3}},{\"id\":\"sc_solve_event\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Solve Event\",\"col\":3}},{\"id\":\"sc_ninja\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Ninja Profile\",\"col\":3}},{\"id\":\"sc_glific\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Glific Group\",\"col\":3}},{\"id\":\"sc_mentorship\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Mentorship Request\",\"col\":3}},{\"id\":\"sc_campaign\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Campaign Template\",\"col\":3}},{\"id\":\"sc_settings\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Solve Ninja Settings\",\"col\":3}},{\"id\":\"sc_manage_cohort\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Manage Cohort\",\"col\":3}},{\"id\":\"sc_consent_document\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Consent Document\",\"col\":3}},{\"id\":\"sc_user_consent\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"User Consent\",\"col\":3}}]",
  "creation": "2026-08-26 06:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -12,7 +12,7 @@
  "is_hidden": 0,
  "label": "Solve Ninja",
  "links": [],
- "modified": "2026-08-26 06:00:00.000000",
+ "modified": "2026-12-18 14:40:00.000000",
  "modified_by": "Administrator",
  "module": "Solve Ninja",
  "name": "Solve Ninja",
@@ -79,6 +79,20 @@
    "label": "Manage Cohort",
    "link_to": "manage-cohort",
    "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Consent Document",
+   "link_to": "Consent Document",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "User Consent",
+   "link_to": "User Consent",
+   "type": "DocType"
   }
  ],
  "title": "Solve Ninja"
