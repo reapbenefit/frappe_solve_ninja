@@ -29,7 +29,8 @@
   "last_bq_run_frappe",
   "monthly_cohort_notifications_section",
   "monthly_cohort_notification_email",
-  "enable_monthly_cohort_notifications"
+  "enable_monthly_cohort_notifications",
+  "require_consent_before_actions"
  ],
  "fields": [
   {
@@ -149,6 +150,12 @@
    "fieldname": "event_registration_template",
    "fieldtype": "Int",
    "label": "Event Registration Template"
+  },
+  {
+   "default": "0",
+   "fieldname": "require_consent_before_actions",
+   "fieldtype": "Check",
+   "label": "Require Consent Before Actions"
   }
  ],
  "index_web_pages_for_search": 1,

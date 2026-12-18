@@ -48,6 +48,12 @@ frappe.ui.form.on('User', {
                 });
             }, __('View'));
 
+            // Add User Consent button (fourth)
+            frm.add_custom_button(__('User Consent'), function() {
+                const route = `/desk/user-consent?user=${encodeURIComponent(frm.doc.name)}`;
+                window.open(route, '_blank');
+            }, __('View'));
+
             if (frappe.user.has_role('System Manager')) {
                 frm.add_custom_button(__('Merge & Disable Another User Into This'), function() {
                     show_user_merge_dialog(frm);
