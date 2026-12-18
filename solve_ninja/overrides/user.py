@@ -61,6 +61,9 @@ class CustomUser(BaseUser):
 		# Delete User Metadata if it exists
 		if frappe.db.exists("User Metadata", self.name):
 			frappe.delete_doc("User Metadata", self.name, ignore_permissions=True)
+
+		if frappe.db.exists("DocType", "User Consent"):
+			frappe.db.delete("User Consent", filters={"user": self.name})
 		
 		# Call parent's on_trash to handle standard User deletion logic
 		super().on_trash()

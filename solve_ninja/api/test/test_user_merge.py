@@ -2,6 +2,7 @@
 # See license.txt
 
 import random
+from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import PermissionError, ValidationError
@@ -426,3 +427,151 @@ class TestUserMerge(IntegrationTestCase):
 			frappe.db.count("User Event Stats", {"user": data["source"], "event_type": event_type}),
 			0,
 		)
+
+	def test_user_consent_in_reassignments_and_safe_when_unmigrated(self):
+		from solve_ninja.api import user_merge
+
+		self.assertIn(("User Consent", "user"), user_merge.REASSIGNMENTS)
+		data = self.factory.seed_standard_merge_scenario()
+
+		original_doctype_exists = user_merge._doctype_exists
+		with patch.object(
+			user_merge,
+			"_doctype_exists",
+			side_effect=lambda dt: False if dt == "User Consent" else original_doctype_exists(dt),
+		):
+			preview = get_merge_preview(data["source"], data["target"])
+			self.assertNotIn("User Consent.user", preview["reassignments"])
+			result = merge_users(data["source"], data["target"])
+			self.assertTrue(result["success"])
+
+	def test_merge_reassigns_user_consent_when_doctype_exists(self):
+		if not frappe.db.exists("DocType", "User Consent") or not frappe.db.exists(
+			"DocType", "Consent Document"
+		):
+			self.skipTest("User Consent / Consent Document doctype not installed on this site")
+
+		data = self.factory.seed_standard_merge_scenario()
+		doc_version = f"v1-{self.factory.suffix}"
+		consent_doc = frappe.get_doc(
+			{
+				"doctype": "Consent Document",
+				"document_type": "Adult",
+				"version": doc_version,
+				"title": f"Test Adult Consent {self.factory.suffix}",
+				"effective_from": now_datetime(),
+				"is_active": 0,
+				"content": "Test consent content",
+			}
+		)
+		consent_doc.flags.ignore_permissions = True
+		consent_doc.insert()
+		self.factory.track("Consent Document", consent_doc.name)
+
+		consented_at = now_datetime()
+		consent_row = frappe.get_doc(
+			{
+				"doctype": "User Consent",
+				"user": data["source"],
+				"consent_type": "adult_self",
+				"consent_document": consent_doc.name,
+				"document_type": "Adult",
+				"document_version": doc_version,
+				"consented_at": consented_at,
+				"channel": "web_app",
+				"age_band_at_consent": "18_plus",
+				"status": "Accepted",
+			}
+		)
+		consent_row.flags.ignore_permissions = True
+		consent_row.insert()
+		self.factory.track("User Consent", consent_row.name)
+
+		preview = get_merge_preview(data["source"], data["target"])
+		self.assertEqual(preview["reassignments"].get("User Consent.user"), 1)
+
+		merge_users(data["source"], data["target"])
+
+		self.assertEqual(frappe.db.count("User Consent", {"user": data["source"]}), 0)
+		self.assertEqual(frappe.db.count("User Consent", {"user": data["target"]}), 1)
+
+		updated = frappe.db.get_value(
+			"User Consent",
+			consent_row.name,
+			["user", "consented_at", "document_version", "channel", "age_band_at_consent"],
+			as_dict=True,
+		)
+		self.assertEqual(updated.user, data["target"])
+		self.assertEqual(str(updated.consented_at), str(consented_at))
+		self.assertEqual(updated.document_version, doc_version)
+		self.assertEqual(updated.channel, "web_app")
+		self.assertEqual(updated.age_band_at_consent, "18_plus")
+
+	def test_user_deletion_deletes_user_consent_when_doctype_exists(self):
+		from solve_ninja import hooks
+
+		self.assertIn("User Consent", hooks.ignore_links_on_delete)
+		user_name = self.factory.create_merge_test_user(self.factory.suffix + "7", "DeleteTest")
+
+		if frappe.db.exists("DocType", "User Consent") and frappe.db.exists(
+			"DocType", "Consent Document"
+		):
+			consent_doc = frappe.get_doc(
+				{
+					"doctype": "Consent Document",
+					"document_type": "Adult",
+					"version": f"v1-del-{self.factory.suffix}",
+					"title": f"Test Delete Consent {self.factory.suffix}",
+					"effective_from": now_datetime(),
+					"is_active": 0,
+					"content": "Test consent content",
+				}
+			)
+			consent_doc.flags.ignore_permissions = True
+			consent_doc.insert()
+			self.factory.track("Consent Document", consent_doc.name)
+
+			consent_row = frappe.get_doc(
+				{
+					"doctype": "User Consent",
+					"user": user_name,
+					"consent_type": "adult_self",
+					"consent_document": consent_doc.name,
+					"document_type": "Adult",
+					"document_version": consent_doc.version,
+					"consented_at": now_datetime(),
+					"channel": "web_app",
+					"age_band_at_consent": "18_plus",
+					"status": "Accepted",
+				}
+			)
+			consent_row.flags.ignore_permissions = True
+			consent_row.insert()
+
+			frappe.delete_doc("User", user_name, force=True, ignore_permissions=True)
+			self.assertEqual(frappe.db.count("User Consent", {"user": user_name}), 0)
+			return
+
+		# When User Consent DocType is not yet migrated, verify guard + delete call via mock
+		original_exists = frappe.db.exists
+		original_delete = frappe.db.delete
+		delete_calls = []
+
+		def fake_exists(doctype, name=None, *args, **kwargs):
+			if doctype == "DocType" and name == "User Consent":
+				return True
+			return original_exists(doctype, name, *args, **kwargs) if name is not None else original_exists(doctype, *args, **kwargs)
+
+		def fake_delete(doctype, filters=None, *args, **kwargs):
+			if doctype == "User Consent":
+				delete_calls.append((doctype, filters))
+				return None
+			return original_delete(doctype, filters=filters, *args, **kwargs)
+
+		with (
+			patch.object(frappe.db, "exists", side_effect=fake_exists),
+			patch.object(frappe.db, "delete", side_effect=fake_delete),
+		):
+			frappe.delete_doc("User", user_name, force=True, ignore_permissions=True)
+
+		self.assertIn(("User Consent", {"user": user_name}), delete_calls)

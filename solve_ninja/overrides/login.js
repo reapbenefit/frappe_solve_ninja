@@ -185,10 +185,7 @@ login.verify_otp = function (mobile, otp) {
 		callback: function (response) {
 			if (response.message && response.message.success) {
 				login.set_status("Login successful", 'green');
-				// Redirect to home page or dashboard
-				setTimeout(function () {
-					window.location.href = response.message.redirect_to || "/desk";
-				}, 1000);
+				login.handle_post_login_consent(response.message, mobile);
 			} else {
 				login.set_status(response.message.message || "Invalid OTP", 'red');
 				$("#login_otp").val("").focus();
@@ -197,6 +194,54 @@ login.verify_otp = function (mobile, otp) {
 		error: function (xhr, data) {
 			login.set_status("Verification failed", 'red');
 		}
+	});
+};
+
+// Redirect helper after login (and consent gate if required)
+login.complete_login_redirect = function (redirectTo) {
+	setTimeout(function () {
+		window.location.href = redirectTo || "/desk";
+	}, 1000);
+};
+
+// Check consent gate after successful OTP login (hard gate when enforcement is ON)
+login.handle_post_login_consent = function (loginResponse, mobile) {
+	var redirectTarget = loginResponse && loginResponse.redirect_to;
+
+	frappe.call({
+		type: "GET",
+		method: "solve_ninja.api.consent_gate.check_user_consent_gate",
+		callback: function (r) {
+			var gate = (r && r.message) || {};
+			if (gate.csrf_token) {
+				frappe.csrf_token = gate.csrf_token;
+			}
+
+			if (gate.enforcement_enabled && gate.requires_consent) {
+				if (window.SolveNinjaConsent && typeof window.SolveNinjaConsent.open === "function") {
+					window.SolveNinjaConsent.open({
+						user: loginResponse.user,
+						mobile: mobile,
+						channel: "web_app",
+						ageBand: gate.age_band || null,
+						missingConsentTypes: gate.missing_consent_types || [],
+						requireCompletion: true,
+						onComplete: function () {
+							login.complete_login_redirect(redirectTarget);
+						},
+					});
+					return;
+				}
+				login.set_status("Consent is required before continuing. Please refresh and try again.", "red");
+				return;
+			}
+
+			login.complete_login_redirect(redirectTarget);
+		},
+		error: function () {
+			// Fail-open so login is never broken when consent_gate is unavailable
+			login.complete_login_redirect(redirectTarget);
+		},
 	});
 };
 

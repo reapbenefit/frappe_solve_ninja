@@ -23,6 +23,7 @@ REASSIGNMENTS = [
 	("Workflow Action", "user"),
 	("Workflow Action", "completed_by"),
 	("Success Story", "user"),
+	("User Consent", "user"),
 ]
 
 USER_FILL_FIELDS = [
