@@ -6,6 +6,21 @@ from frappe.core.doctype.user.user import User as BaseUser
 
 
 class CustomUser(BaseUser):
+	@property
+	def headline(self):
+		"""Expose the optional profile field expected by the Samaaja User hook.
+
+		Some sites do not have the optional ``headline`` custom field.  The
+		shared User ``before_save`` hook still reads it unconditionally, so
+		returning the in-memory value (or ``None``) keeps User creation
+		compatible without changing the site schema.
+		"""
+		return self.get("headline")
+
+	@headline.setter
+	def headline(self, value):
+		self.set("headline", value)
+
 	def on_trash(self):
 		"""
 		Delete related records before calling parent's on_trash.

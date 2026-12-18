@@ -50,7 +50,7 @@ frappe.ui.form.on('User', {
 
             // Add User Consent button (fourth)
             frm.add_custom_button(__('User Consent'), function() {
-                const route = `/desk/user-consent?user=${encodeURIComponent(frm.doc.name)}`;
+                const route = `/app/query-report/User%20Consent%20Report`;
                 window.open(route, '_blank');
             }, __('View'));
 

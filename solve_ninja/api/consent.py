@@ -209,6 +209,7 @@ def _get_active_documents_map():
 			"language",
 		],
 		order_by="effective_from desc, modified desc",
+		ignore_permissions=True,
 	)
 
 	active_map = {}
@@ -531,6 +532,7 @@ def get_user_consent_status(user=None, mobile=None):
 			"consent_session_id",
 		],
 		order_by="consented_at desc, creation desc",
+		ignore_permissions=True,
 	)
 
 	# Keep the latest Accepted record matching the currently active document for each consent_type
