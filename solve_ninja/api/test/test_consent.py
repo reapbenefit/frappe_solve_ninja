@@ -4,6 +4,7 @@
 import hashlib
 import random
 import uuid
+from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import PermissionError, ValidationError
@@ -206,6 +207,108 @@ class TestConsentCapture(IntegrationTestCase):
 		self.assertEqual(status["age_band"], "18_plus")
 		self.assertEqual(status["missing_consent_types"], [])
 		self.assertEqual(len(status["accepted_documents"]), 1)
+
+	def test_repeated_active_consent_returns_existing_row(self):
+		user_name, _ = self.factory.create_user("duplicate")
+		first_res = capture_user_consent(
+			user=user_name,
+			consent_type="adult_self",
+			channel="web_app",
+			age_band="18_plus",
+			source_reference="web-retry-1",
+		)
+		self.factory.user_consents.append(first_res["user_consent"])
+
+		second_res = capture_user_consent(
+			user=user_name,
+			consent_type="adult_self",
+			channel="web_app",
+			age_band="18_plus",
+			source_reference="web-retry-1",
+		)
+
+		self.assertEqual(second_res["user_consent"], first_res["user_consent"])
+		self.assertEqual(frappe.db.count("User Consent", {"user": user_name}), 1)
+
+	def test_rejects_invalid_minor_consent_sessions(self):
+		user_name, _ = self.factory.create_user("session-owner")
+		other_user, _ = self.factory.create_user("session-other")
+		guardian_res = capture_user_consent(
+			user=user_name,
+			consent_type="guardian",
+			channel="web_app",
+			age_band="under_18",
+			guardian_name="Anita Sharma",
+		)
+		self.factory.user_consents.append(guardian_res["user_consent"])
+		session_id = guardian_res["consent_session_id"]
+
+		before_ir = set(
+			frappe.get_all(
+				"Integration Request",
+				filters={"integration_request_service": SERVICE_NAME},
+				pluck="name",
+			)
+		)
+		with self.assertRaises(ValidationError):
+			capture_user_consent(
+				user=user_name,
+				consent_type="student_self",
+				channel="web_app",
+				age_band="under_18",
+				consent_session_id=str(uuid.uuid4()),
+			)
+		with self.assertRaises(ValidationError):
+			capture_user_consent(
+				user=other_user,
+				consent_type="student_self",
+				channel="web_app",
+				age_band="under_18",
+				consent_session_id=session_id,
+			)
+		new_irs = set(
+			frappe.get_all(
+				"Integration Request",
+				filters={"integration_request_service": SERVICE_NAME},
+				pluck="name",
+			)
+		) - before_ir
+		self.factory.integration_requests.extend(new_irs)
+
+		self.assertEqual(frappe.db.count("User Consent", {"user": user_name}), 1)
+		self.assertEqual(frappe.db.count("User Consent", {"user": other_user}), 0)
+
+	def test_failed_capture_after_insert_rolls_back_consent_row(self):
+		user_name, _ = self.factory.create_user("rollback")
+		before_ir = set(
+			frappe.get_all(
+				"Integration Request",
+				filters={"integration_request_service": SERVICE_NAME},
+				pluck="name",
+			)
+		)
+
+		with patch(
+			"solve_ninja.api.consent.get_user_consent_status",
+			side_effect=RuntimeError("status lookup unavailable"),
+		):
+			with self.assertRaises(RuntimeError):
+				capture_user_consent(
+					user=user_name,
+					consent_type="adult_self",
+					channel="web_app",
+					age_band="18_plus",
+				)
+
+		new_irs = set(
+			frappe.get_all(
+				"Integration Request",
+				filters={"integration_request_service": SERVICE_NAME},
+				pluck="name",
+			)
+		) - before_ir
+		self.factory.integration_requests.extend(new_irs)
+		self.assertEqual(frappe.db.count("User Consent", {"user": user_name}), 0)
 
 	def test_minor_dual_row_creation_and_completion_transition(self):
 		user_name, mobile = self.factory.create_user("minor")
