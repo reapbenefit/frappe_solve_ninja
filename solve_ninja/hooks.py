@@ -29,7 +29,10 @@ add_to_apps_screen = [
 # include js, css files in header of web template
 # web_include_css = "/assets/solve_ninja/css/solve_ninja.css"
 web_include_css = "/assets/samaaja/css/leaflet.css"
-web_include_js = "/assets/solve_ninja/js/solve_ninja.js"
+web_include_js = [
+	"/assets/solve_ninja/js/solve_ninja.js",
+	"/assets/solve_ninja/js/consent_modal.js",
+]
 
 # include custom scss in every website theme (without file extension ".scss")
 # website_theme_scss = "solve_ninja/public/scss/website"
@@ -288,4 +291,5 @@ ignore_links_on_delete = [
     "OAuth Bearer Token",
     "Ninja Lifecycle Log",
     "Ninja Monthly Snapshot",
+    "User Consent",
 ]
