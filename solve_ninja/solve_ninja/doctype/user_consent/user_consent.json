@@ -23,7 +23,6 @@
   "guardian_name",
   "guardian_relationship",
   "section_break_audit",
-  "source_reference",
   "ip_address",
   "user_agent"
  ],
@@ -138,11 +137,6 @@
    "fieldname": "section_break_audit",
    "fieldtype": "Section Break",
    "label": "Audit Metadata"
-  },
-  {
-   "fieldname": "source_reference",
-   "fieldtype": "Data",
-   "label": "Source Reference"
   },
   {
    "fieldname": "ip_address",

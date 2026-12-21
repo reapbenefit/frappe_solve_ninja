@@ -24,14 +24,14 @@ Glific (`whatsapp_bot`) Flow Wiring Contract:
            "consent_type": "adult_self",
            "document_type": "Adult",
            "channel": "whatsapp_bot",
-           "age_band": "18_plus",
-           "source_reference": "glific-flow-123:msg-456"
+           "age_band": "18_plus"
        }
        Response JSON (`message`):
        {
            "user_consent": "UC-2026-000001",
            "consent_session_id": null,
-           "is_consent_complete": true
+           "is_consent_complete": true,
+           "consent_already_completed": false
        }
 
     4. Minor (`under_18`) two-step capture (Guardian first, then Student):
@@ -45,17 +45,17 @@ Glific (`whatsapp_bot`) Flow Wiring Contract:
            "channel": "whatsapp_bot",
            "age_band": "under_18",
            "guardian_name": "Anita Sharma",
-           "guardian_relationship": "Mother",
-           "source_reference": "glific-flow-123:msg-457"
+           "guardian_relationship": "Mother"
        }
        Response JSON (`message`):
        {
            "user_consent": "UC-2026-000002",
            "consent_session_id": "550e8400-e29b-41d4-a716-446655440000",
-           "is_consent_complete": false
+           "is_consent_complete": false,
+           "consent_already_completed": false
        }
 
-       Step B (Student — pass `consent_session_id` from Step A):
+       Step B (Student — use the same mobile; no session ID is required):
        POST /api/method/solve_ninja.api.consent.capture_user_consent
        Request JSON:
        {
@@ -63,15 +63,14 @@ Glific (`whatsapp_bot`) Flow Wiring Contract:
            "consent_type": "student_self",
            "document_type": "Student",
            "channel": "whatsapp_bot",
-           "age_band": "under_18",
-           "consent_session_id": "550e8400-e29b-41d4-a716-446655440000",
-           "source_reference": "glific-flow-123:msg-458"
+           "age_band": "under_18"
        }
        Response JSON (`message`):
        {
            "user_consent": "UC-2026-000003",
            "consent_session_id": "550e8400-e29b-41d4-a716-446655440000",
-           "is_consent_complete": true
+           "is_consent_complete": true,
+           "consent_already_completed": false
        }
 """
 
@@ -83,11 +82,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_datetime, now_datetime
 
-from solve_ninja.utils import (
-	find_user_by_mobile,
-	log_integration_request,
-	validate_and_normalize_mobile,
-)
+from solve_ninja.utils import log_integration_request, validate_and_normalize_mobile
 
 SERVICE_NAME = "User Consent API"
 
@@ -118,7 +113,6 @@ _CAPTURE_PARAM_KEYS = (
 	"consent_session_id",
 	"guardian_name",
 	"guardian_relationship",
-	"source_reference",
 	"ip_address",
 	"user_agent",
 )
@@ -177,10 +171,22 @@ def _resolve_user(user=None, mobile=None, allow_session_fallback=True):
 	if mobile_val:
 		cleaned = mobile_val.lstrip("+").replace(" ", "").replace("-", "")
 		normalized = validate_and_normalize_mobile(cleaned)
-		user_name, _actual_mobile, _username = find_user_by_mobile(normalized)
-		if not user_name:
+		mobile_variants = [normalized]
+		if normalized.startswith("91"):
+			mobile_variants.append(normalized[2:])
+		user_names = frappe.db.get_all(
+			"User", filters={"mobile_no": ["in", mobile_variants]}, pluck="name"
+		)
+		if not user_names:
 			frappe.throw(_("No user found for mobile number {0}.").format(mobile_val))
-		return user_name
+		if len(user_names) > 1:
+			frappe.throw(
+				_(
+					"Multiple users use mobile number {0}. Provide the specific user identifier "
+					"to identify the child whose consent is being recorded."
+				).format(mobile_val)
+			)
+		return user_names[0]
 
 	if allow_session_fallback:
 		session_user = getattr(frappe.session, "user", None)
@@ -286,27 +292,53 @@ def _get_existing_active_consent(user, consent_type, consent_document):
 	)
 
 
-def _validate_student_consent_session(user, session_id):
-	"""Require a student row to continue the same user's active Guardian flow."""
+def _get_request_ip(fallback=None):
+	"""Return the server-observed client IP; use fallback only for direct Python calls/tests."""
+	req = _get_bound_request()
+	if req:
+		request_ip = getattr(frappe.local, "request_ip", None)
+		if request_ip:
+			return str(request_ip).strip()
+		remote_addr = getattr(req, "remote_addr", None)
+		if remote_addr:
+			return str(remote_addr).strip()
+		environ = getattr(req, "environ", {}) or {}
+		if environ.get("REMOTE_ADDR"):
+			return str(environ["REMOTE_ADDR"]).strip()
+		return None
+	return (fallback or "").strip() or None
+
+
+def _get_verified_guardian(user, channel, verification_ip):
+	"""Return the active Guardian row that verifies the Student flow."""
 	if not frappe.db.exists("DocType", "User Consent"):
 		frappe.throw(_("User Consent DocType is not available."))
 
+	filters = {
+		"user": user,
+		"consent_type": "guardian",
+		"age_band_at_consent": "under_18",
+		"status": "Accepted",
+		"channel": channel,
+	}
+	if channel == "web_app":
+		if not verification_ip:
+			frappe.throw(_("Unable to verify web consent because the server IP is unavailable."))
+		filters["ip_address"] = verification_ip
+
 	guardian_row = frappe.db.get_value(
 		"User Consent",
-		{
-			"user": user,
-			"consent_type": "guardian",
-			"consent_session_id": session_id,
-			"age_band_at_consent": "under_18",
-			"status": "Accepted",
-		},
-		["name", "consent_document", "document_version"],
+		filters,
+		["name", "consent_session_id", "consent_document", "document_version"],
 		order_by="consented_at desc, creation desc",
 		as_dict=True,
 	)
 	if not guardian_row:
 		frappe.throw(
-			_("Invalid consent_session_id. Complete Guardian consent for this user first.")
+			_(
+				"No verified Guardian consent was found for this user, channel, and "
+				"verification source. Complete Guardian consent first."
+			)
 		)
 
 	active_guardian = _resolve_active_consent_document("guardian")
@@ -317,6 +349,17 @@ def _validate_student_consent_session(user, session_id):
 		frappe.throw(
 			_("The Guardian consent session does not match the current active document version.")
 		)
+	return guardian_row
+
+
+def _capture_response(consent_name, session_id, status, consent_already_completed):
+	"""Build the stable capture response with the pre-capture completion flag."""
+	return {
+		"user_consent": consent_name,
+		"consent_session_id": session_id,
+		"is_consent_complete": status["is_consent_complete"],
+		"consent_already_completed": consent_already_completed,
+	}
 
 
 def _log_capture_failure(request_data, exc):
@@ -389,7 +432,6 @@ def capture_user_consent(
 	consent_session_id=None,
 	guardian_name=None,
 	guardian_relationship=None,
-	source_reference=None,
 	ip_address=None,
 	user_agent=None,
 ):
@@ -401,7 +443,8 @@ def capture_user_consent(
 		- `age_band` must be explicitly `"18_plus"` or `"under_18"` (`D-01`, never derived from DOB/YOB).
 		- `consent_type` must match `age_band` (`18_plus` -> `adult_self`; `under_18` -> `guardian`/`student_self`).
 		- `guardian_name` is required when `consent_type == "guardian"`.
-		- `consent_session_id` is generated by the server on the Guardian call; Student must reuse it.
+		- `consent_session_id` is generated and stored by the server for audit correlation only;
+		  Student verification uses the same user plus channel/IP, not a client-provided session ID.
 		- Failures are logged to `Integration Request` via `solve_ninja.utils.log_integration_request`.
 
 	Sample Glific (`whatsapp_bot`) Adult Request:
@@ -410,15 +453,15 @@ def capture_user_consent(
 			"consent_type": "adult_self",
 			"document_type": "Adult",
 			"channel": "whatsapp_bot",
-			"age_band": "18_plus",
-			"source_reference": "glific-flow-123"
+			"age_band": "18_plus"
 		}
 
 	Sample Response:
 		{
 			"user_consent": "UC-2026-000001",
 			"consent_session_id": null,
-			"is_consent_complete": true
+			"is_consent_complete": true,
+			"consent_already_completed": false
 		}
 	"""
 	params = _extract_request_params(
@@ -434,7 +477,6 @@ def capture_user_consent(
 			"consent_session_id": consent_session_id,
 			"guardian_name": guardian_name,
 			"guardian_relationship": guardian_relationship,
-			"source_reference": source_reference,
 			"ip_address": ip_address,
 			"user_agent": user_agent,
 		}
@@ -479,54 +521,57 @@ def capture_user_consent(
 			document=(params.get("document") or "").strip() or None,
 			document_type=(params.get("document_type") or "").strip() or None,
 		)
+		status_before = get_user_consent_status(user=resolved_user)
+		consent_already_completed = bool(status_before["is_consent_complete"])
 
 		guardian_name_val = (params.get("guardian_name") or "").strip() or None
 		if consent_type_val == "guardian" and not guardian_name_val:
 			frappe.throw(_("guardian_name is required when consent_type is guardian."))
 
-		session_id_val = (params.get("consent_session_id") or "").strip() or None
+		session_id_val = None
 		existing_consent = _get_existing_active_consent(
 			resolved_user, consent_type_val, active_doc.name
 		)
 
 		if consent_type_val == "guardian":
-			if session_id_val:
-				frappe.throw(_("Guardian consent_session_id must be generated by the server."))
 			if existing_consent:
 				status = get_user_consent_status(user=resolved_user)
-				return {
-					"user_consent": existing_consent.name,
-					"consent_session_id": existing_consent.consent_session_id,
-					"is_consent_complete": status["is_consent_complete"],
-				}
+				return _capture_response(
+					existing_consent.name,
+					existing_consent.consent_session_id,
+					status,
+					consent_already_completed,
+				)
 			session_id_val = str(uuid.uuid4())
 		elif consent_type_val == "student_self":
-			if not session_id_val:
-				frappe.throw(_("consent_session_id is required for student consent."))
-			_validate_student_consent_session(resolved_user, session_id_val)
+			verification_ip = _get_request_ip(params.get("ip_address"))
+			guardian_row = _get_verified_guardian(
+				resolved_user, channel_val, verification_ip
+			)
+			session_id_val = guardian_row.consent_session_id or str(uuid.uuid4())
 			if existing_consent:
 				status = get_user_consent_status(user=resolved_user)
-				return {
-					"user_consent": existing_consent.name,
-					"consent_session_id": existing_consent.consent_session_id,
-					"is_consent_complete": status["is_consent_complete"],
-				}
+				return _capture_response(
+					existing_consent.name,
+					existing_consent.consent_session_id,
+					status,
+					consent_already_completed,
+				)
 		elif existing_consent:
 			status = get_user_consent_status(user=resolved_user)
-			return {
-				"user_consent": existing_consent.name,
-				"consent_session_id": existing_consent.consent_session_id,
-				"is_consent_complete": status["is_consent_complete"],
-			}
+			return _capture_response(
+				existing_consent.name,
+				existing_consent.consent_session_id,
+				status,
+				consent_already_completed,
+			)
 
 		consented_at_raw = params.get("consented_at")
 		consented_at_val = get_datetime(consented_at_raw) if consented_at_raw else now_datetime()
 
 		req = _get_bound_request()
 		req_headers = getattr(req, "headers", None) if req else None
-		ip_val = (params.get("ip_address") or "").strip() or getattr(
-			frappe.local, "request_ip", None
-		)
+		ip_val = _get_request_ip(params.get("ip_address"))
 		ua_val = (params.get("user_agent") or "").strip() or (
 			req_headers.get("User-Agent") if req_headers else None
 		)
@@ -546,7 +591,6 @@ def capture_user_consent(
 				"consent_session_id": session_id_val,
 				"guardian_name": guardian_name_val,
 				"guardian_relationship": (params.get("guardian_relationship") or "").strip() or None,
-				"source_reference": (params.get("source_reference") or "").strip() or None,
 				"ip_address": ip_val,
 				"user_agent": ua_val,
 			}
@@ -555,11 +599,12 @@ def capture_user_consent(
 		consent_doc.insert(ignore_permissions=True)
 
 		status = get_user_consent_status(user=resolved_user)
-		return {
-			"user_consent": consent_doc.name,
-			"consent_session_id": consent_doc.consent_session_id,
-			"is_consent_complete": status["is_consent_complete"],
-		}
+		return _capture_response(
+			consent_doc.name,
+			consent_doc.consent_session_id,
+			status,
+			consent_already_completed,
+		)
 	except Exception as exc:
 		if write_attempted:
 			try:

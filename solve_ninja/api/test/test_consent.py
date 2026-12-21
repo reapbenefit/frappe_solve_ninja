@@ -175,7 +175,7 @@ class TestConsentCapture(IntegrationTestCase):
 		uc = frappe.get_doc("User Consent", res["user_consent"])
 		self.factory.user_consents.append(uc.name)
 
-		uc.source_reference = "mutated-ref"
+		uc.user_agent = "mutated-agent"
 		with self.assertRaises(ValidationError):
 			uc.save(ignore_permissions=True)
 
@@ -194,7 +194,6 @@ class TestConsentCapture(IntegrationTestCase):
 			consent_type="adult_self",
 			channel="web_app",
 			age_band="18_plus",
-			source_reference="web-signup-1",
 		)
 		self.factory.user_consents.append(res["user_consent"])
 
@@ -215,33 +214,32 @@ class TestConsentCapture(IntegrationTestCase):
 			consent_type="adult_self",
 			channel="web_app",
 			age_band="18_plus",
-			source_reference="web-retry-1",
 		)
 		self.factory.user_consents.append(first_res["user_consent"])
+		self.assertFalse(first_res["consent_already_completed"])
 
 		second_res = capture_user_consent(
 			user=user_name,
 			consent_type="adult_self",
 			channel="web_app",
 			age_band="18_plus",
-			source_reference="web-retry-1",
 		)
 
 		self.assertEqual(second_res["user_consent"], first_res["user_consent"])
+		self.assertTrue(second_res["consent_already_completed"])
 		self.assertEqual(frappe.db.count("User Consent", {"user": user_name}), 1)
 
-	def test_rejects_invalid_minor_consent_sessions(self):
+	def test_rejects_invalid_minor_verification(self):
 		user_name, _ = self.factory.create_user("session-owner")
 		other_user, _ = self.factory.create_user("session-other")
 		guardian_res = capture_user_consent(
 			user=user_name,
 			consent_type="guardian",
-			channel="web_app",
+			channel="whatsapp_bot",
 			age_band="under_18",
 			guardian_name="Anita Sharma",
 		)
 		self.factory.user_consents.append(guardian_res["user_consent"])
-		session_id = guardian_res["consent_session_id"]
 
 		before_ir = set(
 			frappe.get_all(
@@ -252,19 +250,10 @@ class TestConsentCapture(IntegrationTestCase):
 		)
 		with self.assertRaises(ValidationError):
 			capture_user_consent(
-				user=user_name,
-				consent_type="student_self",
-				channel="web_app",
-				age_band="under_18",
-				consent_session_id=str(uuid.uuid4()),
-			)
-		with self.assertRaises(ValidationError):
-			capture_user_consent(
 				user=other_user,
 				consent_type="student_self",
-				channel="web_app",
+				channel="whatsapp_bot",
 				age_band="under_18",
-				consent_session_id=session_id,
 			)
 		new_irs = set(
 			frappe.get_all(
@@ -277,6 +266,82 @@ class TestConsentCapture(IntegrationTestCase):
 
 		self.assertEqual(frappe.db.count("User Consent", {"user": user_name}), 1)
 		self.assertEqual(frappe.db.count("User Consent", {"user": other_user}), 0)
+
+	def test_web_minor_verification_requires_same_server_ip(self):
+		user_name, _ = self.factory.create_user("web-ip")
+		guardian_res = capture_user_consent(
+			user=user_name,
+			consent_type="guardian",
+			channel="web_app",
+			age_band="under_18",
+			guardian_name="Anita Sharma",
+			ip_address="203.0.113.10",
+		)
+		self.factory.user_consents.append(guardian_res["user_consent"])
+
+		with self.assertRaises(ValidationError):
+			capture_user_consent(
+				user=user_name,
+				consent_type="student_self",
+				channel="web_app",
+				age_band="under_18",
+				ip_address="203.0.113.11",
+			)
+
+		student_res = capture_user_consent(
+			user=user_name,
+			consent_type="student_self",
+			channel="web_app",
+			age_band="under_18",
+			ip_address="203.0.113.10",
+		)
+		self.factory.user_consents.append(student_res["user_consent"])
+		self.assertFalse(student_res["consent_already_completed"])
+		self.assertTrue(student_res["is_consent_complete"])
+
+	def test_ambiguous_mobile_requires_explicit_child_user(self):
+		user_name, mobile = self.factory.create_user("child-one")
+		other_user, _ = self.factory.create_user("child-two")
+
+		before_ir = set(
+			frappe.get_all(
+				"Integration Request",
+				filters={"integration_request_service": SERVICE_NAME},
+				pluck="name",
+			)
+		)
+		original_get_all = frappe.db.get_all
+
+		def get_all_with_ambiguous_mobile(doctype, *args, **kwargs):
+			if doctype == "User" and kwargs.get("pluck") == "name":
+				return [user_name, other_user]
+			return original_get_all(doctype, *args, **kwargs)
+
+		with patch.object(frappe.db, "get_all", side_effect=get_all_with_ambiguous_mobile):
+			with self.assertRaises(ValidationError):
+				capture_user_consent(
+					mobile=mobile,
+					consent_type="adult_self",
+					channel="whatsapp_bot",
+					age_band="18_plus",
+				)
+		new_irs = set(
+			frappe.get_all(
+				"Integration Request",
+				filters={"integration_request_service": SERVICE_NAME},
+				pluck="name",
+			)
+		) - before_ir
+		self.factory.integration_requests.extend(new_irs)
+
+		res = capture_user_consent(
+			user=user_name,
+			consent_type="adult_self",
+			channel="whatsapp_bot",
+			age_band="18_plus",
+		)
+		self.factory.user_consents.append(res["user_consent"])
+		self.assertTrue(res["is_consent_complete"])
 
 	def test_failed_capture_after_insert_rolls_back_consent_row(self):
 		user_name, _ = self.factory.create_user("rollback")
@@ -320,7 +385,6 @@ class TestConsentCapture(IntegrationTestCase):
 			age_band="under_18",
 			guardian_name="Anita Sharma",
 			guardian_relationship="Mother",
-			source_reference="glific-1",
 		)
 		self.factory.user_consents.append(guardian_res["user_consent"])
 
@@ -328,6 +392,7 @@ class TestConsentCapture(IntegrationTestCase):
 		self.assertTrue(session_id)
 		uuid.UUID(session_id, version=4)
 		self.assertFalse(guardian_res["is_consent_complete"])
+		self.assertFalse(guardian_res["consent_already_completed"])
 
 		mid_status = get_user_consent_status(mobile=mobile)
 		self.assertFalse(mid_status["is_consent_complete"])
@@ -339,13 +404,12 @@ class TestConsentCapture(IntegrationTestCase):
 			consent_type="student_self",
 			channel="whatsapp_bot",
 			age_band="under_18",
-			consent_session_id=session_id,
-			source_reference="glific-2",
 		)
 		self.factory.user_consents.append(student_res["user_consent"])
 
 		self.assertEqual(student_res["consent_session_id"], session_id)
 		self.assertTrue(student_res["is_consent_complete"])
+		self.assertFalse(student_res["consent_already_completed"])
 
 		rows = frappe.get_all(
 			"User Consent",
@@ -483,7 +547,6 @@ class TestConsentCapture(IntegrationTestCase):
 				consent_type="guardian",
 				channel="whatsapp_bot",
 				age_band="under_18",
-				source_reference="glific-fail-1",
 			)
 
 		after_ir = set(
@@ -499,5 +562,4 @@ class TestConsentCapture(IntegrationTestCase):
 
 		ir_doc = frappe.get_doc("Integration Request", new_irs[0])
 		self.assertEqual(ir_doc.status, "Failed")
-		self.assertIn("glific-fail-1", ir_doc.data or "")
 		self.assertIn("guardian_name", ir_doc.error or "")
