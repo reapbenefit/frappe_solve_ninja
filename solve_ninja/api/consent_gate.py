@@ -33,6 +33,12 @@ def _resolve_target_user(user: str | None) -> str:
 	return target_user
 
 
+@frappe.whitelist(allow_guest=True)
+def get_consent_enforcement_status() -> dict:
+	"""Tell the signup page whether consent is enforced. Safe for guests: returns only the flag."""
+	return {"enforcement_enabled": is_consent_enforcement_enabled()}
+
+
 @frappe.whitelist()
 def check_user_consent_gate(user: str | None = None) -> dict:
 	"""Check whether consent enforcement blocks or allows the user."""
