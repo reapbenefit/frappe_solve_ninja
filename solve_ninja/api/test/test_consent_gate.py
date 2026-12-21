@@ -76,6 +76,13 @@ class TestConsentGate(IntegrationTestCase):
 		)
 		self.assertTrue(consent_gate.assert_consent_complete())
 
+	def test_enforcement_status_follows_flag_for_guest(self):
+		frappe.set_user("Guest")
+		self._set_enforcement_flag(0)
+		self.assertEqual(consent_gate.get_consent_enforcement_status(), {"enforcement_enabled": False})
+		self._set_enforcement_flag(1)
+		self.assertEqual(consent_gate.get_consent_enforcement_status(), {"enforcement_enabled": True})
+
 	def test_flag_on_incomplete_consent_requires_consent_and_blocks(self):
 		self._set_enforcement_flag(1)
 		self.assertTrue(consent_gate.is_consent_enforcement_enabled())

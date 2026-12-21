@@ -253,22 +253,38 @@
 						}
 
 						if (
-							window.SolveNinjaConsent &&
-							typeof window.SolveNinjaConsent.open === "function"
+							!window.SolveNinjaConsent ||
+							typeof window.SolveNinjaConsent.open !== "function"
 						) {
-							// D-01: Do NOT derive age_band from year_of_birth; modal prompts explicit self-declaration
-							window.SolveNinjaConsent.open({
-								user: payload.user || null,
-								mobile: mobile,
-								channel: "web_app",
-								requireCompletion: false,
-								onComplete: finishSignupSuccess,
-								onSkip: finishSignupSuccess,
-							});
+							finishSignupSuccess();
 							return;
 						}
 
-						finishSignupSuccess();
+						// Show the consent popup only when Solve Ninja Settings enforces consent.
+						// If the check fails, finish signup without the popup (same as login).
+						frappe.call({
+							type: "GET",
+							method: "solve_ninja.api.consent_gate.get_consent_enforcement_status",
+							callback: function (gateResponse) {
+								var gate = (gateResponse && gateResponse.message) || {};
+								if (!gate.enforcement_enabled) {
+									finishSignupSuccess();
+									return;
+								}
+								// D-01: Do NOT derive age_band from year_of_birth; modal prompts explicit self-declaration
+								window.SolveNinjaConsent.open({
+									user: payload.user || null,
+									mobile: mobile,
+									channel: "web_app",
+									requireCompletion: false,
+									onComplete: finishSignupSuccess,
+									onSkip: finishSignupSuccess,
+								});
+							},
+							error: function () {
+								finishSignupSuccess();
+							},
+						});
 					},
 					error: function (xhr) {
 						var error = __("Please connect with ReapBenefit team for help");
