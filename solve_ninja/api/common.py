@@ -23,25 +23,43 @@ INFERENCE_URL = "https://api.dhruva.ai4bharat.org/services/inference"
 
 
 import frappe
+from frappe.rate_limiter import rate_limit
 from frappe.utils.file_manager import save_file
 
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+def _audio_extension(content):
+    """Identify a recording from its content; the client's filename and type are untrusted."""
+    if content.startswith(b"\x1a\x45\xdf\xa3"):
+        return "webm"
+    if content.startswith(b"OggS"):
+        return "ogg"
+    if content[4:8] == b"ftyp":
+        # Safari records MP4, which the app has always uploaded and transcribed as .webm.
+        return "webm"
+    return None
+
+
 @frappe.whitelist(allow_guest=True)
+@rate_limit(limit=60, seconds=60 * 60)
 def upload_audio():
     file = frappe.request.files.get("file")
 
     if not file:
         frappe.throw("No file attached")
 
-    filename = file.filename
-    content = file.read()
+    content = file.read(MAX_AUDIO_BYTES + 1)
+    if len(content) > MAX_AUDIO_BYTES:
+        frappe.throw("The recording is too large.")
 
-    return save_file(
-        filename,
-        content,
-        None,
-        None,
-        is_private=frappe.form_dict.get("is_private", 1)
-    )
+    extension = _audio_extension(content)
+    if not extension:
+        frappe.throw("Please upload an audio recording.")
+
+    # Never use the client's filename: save_file writes to it as a path, so "../" could escape the files folder.
+    filename = f"voice-recording-{frappe.generate_hash(length=16)}.{extension}"
+    return save_file(filename, content, None, None, is_private=1)
 
 
 
