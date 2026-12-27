@@ -183,7 +183,8 @@ class SolveEventRegistration(Document):
 			'email': f"{mobile}@solveninja.org",
 			'mobile_no': mobile,
 			'first_name': user_data.get("first_name"),
-			'new_password': mobile
+			# Members log in with a code. The phone number must never be the password.
+			'new_password': frappe.generate_hash(length=32)
 		})
 		
 		# Assign city if provided

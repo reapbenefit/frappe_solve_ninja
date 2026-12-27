@@ -8,6 +8,7 @@ from frappe.utils import logger
 from solve_ninja.api.follow import session_follows
 from solve_ninja.api.profile_edit import serialize_portfolio
 from solve_ninja.models.user_portfolio import UserPortfolio
+from solve_ninja.access import hide_private, may_act_for, require_act_for
 
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
@@ -58,7 +59,13 @@ def get_user_profile(username=None):
 		}
 	else:
 		user_detail.current_user.partner = None
+	if not may_act_for(user.name):
+		return hide_private(user_detail)
 	return user_detail
+
+# Never select "*": User also holds keys, IP addresses and login details.
+EXTRA_USER_FIELDS = ["middle_name", "headline", "interest", "city", "state", "verified_by", "language", "creation"]
+
 
 def load_user(username):
 	user_fields = ["name", "first_name", "last_name", "full_name", "email", "username", "enabled", "user_image", "username", "birth_date", "gender", "banner_image", "mobile_no", "bio", "location"]
@@ -72,7 +79,7 @@ def load_user(username):
 
 	if not frappe.db.exists("User", {"username": username}):
 		raise frappe.DoesNotExistError(f"User '{username}' not found")
-	return frappe.get_value("User", {"username": username}, "*", as_dict=True)
+	return frappe.get_value("User", {"username": username}, [*user_fields, *EXTRA_USER_FIELDS], as_dict=True)
 
 
 def disallow_special_users(user_name):
@@ -336,6 +343,7 @@ def update_user_summary(username, summary):
 		
 		# Load user to validate existence and permissions
 		user = load_user(username)
+		require_act_for(user.name)
 		
 		# Get or create User Metadata
 		if frappe.db.exists("User Metadata", user.name):

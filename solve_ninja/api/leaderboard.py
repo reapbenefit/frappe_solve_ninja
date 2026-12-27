@@ -316,6 +316,7 @@ def search_users_(filters=None, raw=False, page_length=10, start=0):
 			data["recent_rank"] = count
 
 	for row in users:
+		row.pop("name", None)  # contains the phone number
 		if frappe.conf.get("cmp_base_url"):
 			row.user_profile = f"{frappe.conf.get('cmp_base_url')}/user-profile/{row.username}"
 		else:

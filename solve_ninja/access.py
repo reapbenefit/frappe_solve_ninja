@@ -1,0 +1,138 @@
+# Copyright (c) 2026, ReapBenefit and contributors
+# For license information, please see license.txt
+"""Who may see or change a person's data. A user's ID contains their phone number."""
+
+import hmac
+import json
+import re
+from urllib.parse import urlparse
+
+import frappe
+from frappe import _
+from frappe.model.base_document import BaseDocument
+
+from solve_ninja.utils import find_user_by_mobile
+
+# Left out when a profile is shown to somebody else.
+PRIVATE_KEYS = frozenset(
+	{
+		"email", "email_id", "mobile", "mobile_no", "phone", "wa_id", "birth_date", "dob", "gender", "age",
+		"year_of_birth", "pincode", "user", "owner", "modified_by", "last_active_date_bot",
+		"allowed_organizations", "acquisition_source_category", "acquisition_source_subcategory",
+		"acquisition_source_name", "acquisition_source_unique_id",
+	}
+)  # fmt: skip
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def is_service():
+	"""True for administrators and for the CMP and WhatsApp accounts, which are System Managers."""
+	return "System Manager" in frappe.get_roles()
+
+
+def may_act_for(user):
+	"""True when the caller is this user, or a service."""
+	return bool(user) and frappe.session.user != "Guest" and (frappe.session.user == user or is_service())
+
+
+def require_act_for(user):
+	if not may_act_for(user):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def require_own_mobile():
+	"""Allow a request about a mobile number only from its owner or a service."""
+	if is_service():
+		return
+	mobiles = [frappe.form_dict.get("mobile")]
+	try:
+		# Check the body as well as the form: the function may read either one.
+		mobiles.append(json.loads(frappe.request.data).get("mobile"))
+	except (AttributeError, TypeError, ValueError):
+		pass
+	mobiles = [str(mobile) for mobile in mobiles if mobile]
+	if not mobiles:
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	for mobile in mobiles:
+		require_act_for(find_user_by_mobile(mobile)[0])
+
+
+def require_whatsapp():
+	"""
+	Allow only the WhatsApp flows (Glific) or a service.
+
+	Glific must send the site config value `whatsapp_secret` in the X-Whatsapp-Secret header.
+	Until `whatsapp_secret` is set the functions stay open, so set it before going live.
+	"""
+	secret = frappe.conf.get("whatsapp_secret")
+	if not secret or is_service():
+		return
+	request = getattr(frappe.local, "request", None)
+	sent = (request.headers.get("X-Whatsapp-Secret") if request else None) or ""
+	if not hmac.compare_digest(sent.encode(), str(secret).encode()):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def is_trusted_link(url):
+	"""True for a page on this site or on solveninja.org, so a login never forwards elsewhere."""
+	if url.startswith("/"):
+		return not url.startswith(("//", "/\\"))
+	parts = urlparse(url)
+	host = parts.hostname or ""
+	own = urlparse(frappe.utils.get_url()).hostname
+	return (
+		parts.scheme in ("http", "https")
+		and "\\" not in url
+		and (host in (own, "solveninja.org") or host.endswith(".solveninja.org"))
+	)
+
+
+def save_review(doctype, data):
+	"""Save a reviewer's answer. The link holds a random review ID and works until it is accepted."""
+	data = json.loads(data) if isinstance(data, str) else data
+	name = data.get("review")
+	if not isinstance(name, str) or not frappe.db.exists(doctype, name):
+		frappe.throw(_("Invalid Review."))
+	review = frappe.get_doc(doctype, name)
+	if review.status == "Accepted":
+		frappe.throw(_("Review already Submitted."), frappe.PermissionError)
+	if data.get("status") and data["status"] not in ("Pending", "Accepted", "Rejected"):
+		frappe.throw(_("Invalid Review."))
+
+	# The action review page sends "desigantion".
+	data["designation"] = data.get("designation") or data.get("desigantion")
+	fields = ("reviewer_name", "designation", "organisation", "email", "status", "comment", "review_title", "rating")
+	review.update({field: data[field] for field in fields if data.get(field) is not None})
+	review.flags.ignore_permissions = 1
+	review.save()
+	return {"review": review.name, "status": review.status}
+
+
+def limit_calls(name, identity, limit, seconds):
+	"""Refuse more than `limit` calls per `identity` in `seconds`."""
+	key = frappe.cache.make_key(f"limit:{name}:{identity}")
+	# Create the counter with its expiry in one step, then count this call.
+	frappe.cache.set(key, 0, ex=seconds, nx=True)
+	if frappe.cache.incrby(key, 1) > limit:
+		frappe.throw(_("Too many attempts. Please try again later."), frappe.TooManyRequestsError)
+
+
+def caller_address():
+	return getattr(frappe.local, "request_ip", None) or "unknown"
+
+
+def hide_private(data):
+	"""Copy of `data` without private fields, user IDs or email addresses."""
+	if isinstance(data, BaseDocument):
+		data = data.as_dict()
+	if isinstance(data, dict):
+		return frappe._dict(
+			{
+				key: hide_private(value)
+				for key, value in data.items()
+				if key not in PRIVATE_KEYS and not (isinstance(value, str) and EMAIL.fullmatch(value.strip()))
+			}
+		)
+	if isinstance(data, list | tuple):
+		return [hide_private(value) for value in data]
+	return data

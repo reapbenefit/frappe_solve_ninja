@@ -7,10 +7,12 @@ from solve_ninja.api.event_registration_utils import (
 	register_marketplace_user,
 )
 from solve_ninja.utils import find_or_create_user_by_mobile
+from solve_ninja.access import require_whatsapp
 
 
 def _register_glific_via_mobile(data):
 	"""Existing Glific / server-to-server registration flow."""
+	require_whatsapp()
 	mobile = data.get("mobile") or data.get("user")
 	whatsapp_name = data.get("whatsapp_name")
 	solve_event = frappe.db.exists("Solve Event", data.get("solve_event"))

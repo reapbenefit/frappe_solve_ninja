@@ -1,9 +1,16 @@
 import frappe
-import random
+import hmac
+import secrets
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime, add_to_date
 from samaaja.api.common import custom_response
-from solve_ninja.utils import find_user_by_mobile, parse_request_data, validate_and_normalize_mobile
+from solve_ninja.access import caller_address, is_trusted_link, limit_calls
+from solve_ninja.utils import (
+	find_user_by_mobile,
+	is_administrator_account,
+	parse_request_data,
+	validate_and_normalize_mobile,
+)
 
 
 @frappe.whitelist()
@@ -11,9 +18,11 @@ from solve_ninja.utils import find_user_by_mobile, parse_request_data, validate_
 def generate_login_url():
 	"""
 	Generate a one-click login URL for a user identified by mobile number.
-	Caller must be logged in. Expects JSON/form with "mobile" field.
+	Caller must be a System Manager. Expects JSON/form with "mobile" field.
 	Returns a URL with sid that logs in the target user when opened.
 	"""
+	frappe.only_for("System Manager")
+
 	message = "Login URL generated successfully"
 	data = ""
 	status_code = 200
@@ -33,6 +42,9 @@ def generate_login_url():
 		enabled = frappe.get_cached_value("User", user_name, "enabled")
 		if not enabled:
 			return custom_response("User account is disabled", "", 403, True)
+
+		if is_administrator_account(user_name):
+			return custom_response("Not allowed for administrator accounts", "", 403, True)
 
 		original_user = frappe.session.user
 		frappe.local.login_manager.login_as(user_name)
@@ -96,8 +108,12 @@ def send_otp(mobile):
 				"message": "Your account is disabled. Please contact administrator."
 			}
 		
+		# High enough for an event where everyone shares one Wi-Fi
+		limit_calls("send_otp_from", caller_address(), limit=200, seconds=60 * 60)
+		limit_calls("send_otp_to", mobile[-10:], limit=5, seconds=15 * 60)
+
 		# Generate 6-digit OTP
-		otp = str(random.randint(100000, 999999))
+		otp = str(100000 + secrets.randbelow(900000))
 		
 		# Invalidate any existing pending OTPs for this mobile number
 		existing_otps = frappe.get_all("Login OTP", 
@@ -134,6 +150,12 @@ def send_otp(mobile):
 				"message": "Your OTP was not sent to your WhatsApp. Please try again."
 			}
 		
+	except frappe.TooManyRequestsError:
+		frappe.clear_messages()
+		return {
+			"success": False,
+			"message": "Too many codes requested. Please try again in 15 minutes."
+		}
 	except Exception as e:
 		frappe.log_error(f"Error sending OTP", e)
 		return {
@@ -218,9 +240,12 @@ def verify_otp_login(mobile, otp, redirect_to=None):
 				"message": "OTP has expired. Please request a new one."
 			}
 		
+		# Five tries per code, then a new one is needed
+		limit_calls("verify_otp", login_otp.name, limit=5, seconds=10 * 60)
+
 		# Verify OTP (get decrypted password from password field)
 		decrypted_otp = otp_doc.get_password("otp")
-		if decrypted_otp != otp:
+		if not hmac.compare_digest(str(decrypted_otp).encode(), str(otp).encode()):
 			return {
 				"success": False,
 				"message": "Invalid OTP. Please try again."
@@ -255,9 +280,7 @@ def verify_otp_login(mobile, otp, redirect_to=None):
 			# Decode the redirect URL
 			decoded_redirect = urllib.parse.unquote(redirect_to)
 			# Validate that it's a safe redirect (same domain or allowed external domains)
-			if decoded_redirect.startswith('/') or decoded_redirect.startswith(frappe.utils.get_url()):
-				redirect_to = decoded_redirect
-			elif any(allowed_domain in decoded_redirect for allowed_domain in ['solveninja.org', 'vercel.app']):
+			if is_trusted_link(decoded_redirect):
 				redirect_to = decoded_redirect
 			else:
 				redirect_to = default_redirect
@@ -271,6 +294,12 @@ def verify_otp_login(mobile, otp, redirect_to=None):
 			"user": user_name
 		}
 		
+	except frappe.TooManyRequestsError:
+		frappe.clear_messages()
+		return {
+			"success": False,
+			"message": "Too many wrong codes. Please request a new one."
+		}
 	except Exception as e:
 		frappe.log_error(f"Error verifying OTP", e)
 		return {
