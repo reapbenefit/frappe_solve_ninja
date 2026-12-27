@@ -11,6 +11,7 @@ from solve_ninja.utils import (
 	log_integration_request,
 )
 from solve_ninja.access import require_whatsapp
+from frappe.permissions import get_role_permissions
 
 
 def _marketplace_request_data():
@@ -1094,7 +1095,9 @@ def create_solve_event():
 	room_name = str(data.get("room_name") or "").strip()
 
 	approval_status = str(data.get("approval_status") or "Pending Review").strip()
-	if approval_status not in ("Pending Review", "Approved", "Rejected"):
+	# Only staff who may edit events can approve one.
+	is_staff = get_role_permissions(frappe.get_meta("Solve Event")).get("write")
+	if not is_staff or approval_status not in ("Pending Review", "Approved", "Rejected"):
 		approval_status = "Pending Review"
 
 	mandatory_map = {

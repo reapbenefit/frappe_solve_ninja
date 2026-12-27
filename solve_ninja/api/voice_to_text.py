@@ -3,14 +3,16 @@ import json
 import requests
 import base64
 from frappe.utils import logger
+from solve_ninja.safe_fetch import fetch_public_url
+from solve_ninja.access import require_trusted_caller
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
 
-API_KEY = "HeMflsqk-2yJu3Q5mDn9-C_LIasjTXF72n5qpae1GOQu-8Oe0i_Loc4wl3iJSBt-"
 INFERENCE_URL = "https://api.dhruva.ai4bharat.org/services/inference"
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 def transcribe_audio():
+    require_trusted_caller()
     try:
         logger.info('STARTS - voice-to-text transcribe_audio  ------------')
         req_data = json.loads(frappe.request.data)
@@ -25,7 +27,7 @@ def transcribe_audio():
             return {'error': 'Missing required parameters'}
 
         # Download the audio content from the URL as binary data
-        audio_response = requests.get(audio_url)
+        audio_response = fetch_public_url(audio_url)
 
         if audio_response.status_code != 200:
             frappe.response.http_status_code = 500
@@ -43,7 +45,7 @@ def transcribe_audio():
         inference_inputs = [{"audioContent": audio_content}]
 
 
-        headers = {"authorization": API_KEY}
+        headers = {"authorization": frappe.conf.get("dhruva_api_key")}
 
         response = requests.post(
             f"{INFERENCE_URL}/asr?serviceId={service_id}",

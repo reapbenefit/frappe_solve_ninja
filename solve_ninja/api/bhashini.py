@@ -3,11 +3,14 @@ import json
 import requests
 import base64
 from frappe.utils import logger
+from solve_ninja.safe_fetch import fetch_public_url
+from solve_ninja.access import require_trusted_caller
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
 
 @frappe.whitelist(methods=['POST'])
 def transcribe_audio():
+	require_trusted_caller()
 	logger.info('STARTS - voice-to-text transcribe_audio  ------------')
 	req_data = json.loads(frappe.request.data)
 	service_id = req_data.get('service_id')
@@ -19,7 +22,7 @@ def transcribe_audio():
 		frappe.response.http_status_code = 400
 		return {'error': 'Missing required parameters'}
 
-	audio_response = requests.get(audio_url)
+	audio_response = fetch_public_url(audio_url)
 	if audio_response.status_code != 200:
 		frappe.response.http_status_code = 500
 		return {'error': 'Failed to retrieve audio content from the URL'}
@@ -27,7 +30,7 @@ def transcribe_audio():
 	audio_binary = audio_response.content
 	audio_content = base64.b64encode(audio_binary).decode("utf-8")
 
-	headers = {"Authorization": 'yuwfR4u9k-5TLC2-DkujtivhGj6Z7dthnAs3LUY_QUTW3Abw7MC0hvsUt7t2YhpF'}
+	headers = {"Authorization": frappe.conf.get("bhashini_api_key")}
 
 	pipeline_task = [
 		{
@@ -68,6 +71,7 @@ def transcribe_audio():
 
 @frappe.whitelist(methods=['POST'])
 def transcribe():
+	require_trusted_caller()
 	logger.info('STARTS - voice-to-text transcribe_audio  ------------')
 	req_data = json.loads(frappe.request.data)
 	service_id = req_data.get('service_id')
@@ -79,7 +83,7 @@ def transcribe():
 		frappe.response.http_status_code = 400
 		return {'error': 'Missing required parameters'}
 
-	audio_response = requests.get(audio_url)
+	audio_response = fetch_public_url(audio_url)
 	if audio_response.status_code != 200:
 		frappe.response.http_status_code = 500
 		return {'error': 'Failed to retrieve audio content from the URL'}
@@ -87,7 +91,7 @@ def transcribe():
 	audio_binary = audio_response.content
 	audio_content = base64.b64encode(audio_binary).decode("utf-8")
 
-	headers = {"Authorization": 'yuwfR4u9k-5TLC2-DkujtivhGj6Z7dthnAs3LUY_QUTW3Abw7MC0hvsUt7t2YhpF'}
+	headers = {"Authorization": frappe.conf.get("bhashini_api_key")}
 
 	pipeline_task = [
 		{
@@ -138,6 +142,7 @@ def transcribe():
 
 @frappe.whitelist(methods=['POST'])
 def translation():
+	require_trusted_caller()
 	logger.info('STARTS - voice-to-text transcribe_audio  ------------')
 	req_data = json.loads(frappe.request.data)
 	src_lang_code = req_data.get('src_lang_code')
@@ -148,7 +153,7 @@ def translation():
 		frappe.response.http_status_code = 400
 		return {'error': 'Missing required parameters'}
 	
-	headers = {"Authorization": 'yuwfR4u9k-5TLC2-DkujtivhGj6Z7dthnAs3LUY_QUTW3Abw7MC0hvsUt7t2YhpF'}
+	headers = {"Authorization": frappe.conf.get("bhashini_api_key")}
 
 	pipeline_task = [
 		{

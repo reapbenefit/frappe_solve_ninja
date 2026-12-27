@@ -111,6 +111,23 @@ def save_review(doctype, data):
 	return {"review": review.name, "status": review.status}
 
 
+def is_trusted_caller():
+	"""A service, or WhatsApp with the secret."""
+	return is_service() or has_whatsapp_secret()
+
+
+def require_trusted_caller():
+	"""For functions no website uses and that cost money or reveal data."""
+	if not is_trusted_caller():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def limit_visitors(name, limit, seconds=60 * 60):
+	"""Limit calls per internet address. Many people can share one address, so keep `limit` high."""
+	if not is_trusted_caller():
+		limit_calls(name, caller_address(), limit, seconds)
+
+
 def limit_calls(name, identity, limit, seconds):
 	"""Refuse more than `limit` calls per `identity` in `seconds`."""
 	key = frappe.cache.make_key(f"limit:{name}:{identity}")

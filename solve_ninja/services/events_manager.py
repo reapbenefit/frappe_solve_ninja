@@ -4,13 +4,13 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 import frappe
-import requests
 from frappe.utils.file_manager import save_file
 
 from solve_ninja.access import may_act_for
 from solve_ninja.models.result import Result
 from solve_ninja.safe_files import MEDIA, safe_filename
 from solve_ninja.utils import log_integration_request
+from solve_ninja.safe_fetch import fetch_public_url
 
 
 class EventsManager:
@@ -144,8 +144,7 @@ class EventsManager:
         if parsed_url.scheme not in ("http", "https"):
             raise ValueError("file_url/link must be an http or https URL")
 
-        response = requests.get(file_url, timeout=60)
-        response.raise_for_status()
+        response = fetch_public_url(file_url)
 
         content = response.content
         if not content:

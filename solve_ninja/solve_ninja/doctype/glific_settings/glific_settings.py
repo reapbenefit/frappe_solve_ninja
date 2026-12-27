@@ -962,5 +962,6 @@ class GlificSettings(Document):
 
 @frappe.whitelist()
 def connect_to_glific():
+    frappe.only_for("System Manager")
     glific_settings = frappe.get_doc("Glific Settings")
     return glific_settings.connect_to_glific()

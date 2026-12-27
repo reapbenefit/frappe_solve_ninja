@@ -5,21 +5,24 @@ from frappe.handler import upload_file
 import os, io, json, re
 from frappe.utils.file_manager import save_file
 import mimetypes
-import requests
 from urllib.parse import urlparse
 from solve_ninja.safe_files import AUDIO, recording_path, safe_filename
 from solve_ninja.services.speech_manager import SpeechManager
 from samaaja.api.common import custom_response
 from typing import Dict, Any
+from solve_ninja.safe_fetch import fetch_public_url
+from solve_ninja.access import limit_visitors, require_trusted_caller
 
 @frappe.whitelist(allow_guest=True)
 def voice_to_text(file_url: str):
+    limit_visitors("voice_to_text", limit=300)
     return SpeechManager.voice_to_text(file_url).to_custom_response()
 
 SARVAM_API_KEY = frappe.conf.get("sarvam_api_key")
 
 @frappe.whitelist(allow_guest=True)
 def transcribe_sarvam(file_url=None):
+    require_trusted_caller()
     if not file_url:
         return {"error": "Missing file URL"}
 
@@ -52,6 +55,7 @@ def transcribe_sarvam(file_url=None):
 
 @frappe.whitelist(allow_guest=True)
 def upload_and_transcribe_sarvam():
+    require_trusted_caller()
     file = upload_file()
     try:
         file_path = file.get_full_path()
@@ -180,6 +184,7 @@ def upload_and_create_sarvam_job(audio_url, model=None, with_timestamps=1, with_
 @frappe.whitelist(allow_guest=True)
 def get_sarvam_job_status(job_id: str):
     """Poll Sarvam batch job. When complete, returns transcript & artifacts list."""
+    require_trusted_caller()
     # job_id becomes part of a folder name below.
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(job_id or "")):
         frappe.throw(frappe._("Invalid job id"), frappe.ValidationError)
@@ -238,8 +243,7 @@ def save_audio_from_url(audio_url: str, attach_to_doctype: str=None, attach_to_n
     - attach_to_doctype/name are optional (to link the File to a document)
     - is_private: 1 => /private/files, 0 => /public/files
     """
-    r = requests.get(audio_url, stream=True, timeout=60)
-    r.raise_for_status()
+    r = fetch_public_url(audio_url)
 
     # 2) Determine filename & extension
     parsed = urlparse(audio_url)
