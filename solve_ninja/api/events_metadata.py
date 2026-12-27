@@ -316,6 +316,8 @@ def get_public_pins(username=None, user=None, limit_start=0, limit=20):
 
 	if not user_name or user_name in ("Administrator", "Guest"):
 		frappe.throw(_("User not found"), frappe.DoesNotExistError)
+	# The user ID contains the phone number, so only the username is returned.
+	public_name = frappe.db.get_value("User", user_name, "username") or ""
 
 	limit_start = cint(limit_start) or 0
 	limit = min(cint(limit) or 20, 50)
@@ -329,7 +331,7 @@ def get_public_pins(username=None, user=None, limit_start=0, limit=20):
 		limit=limit,
 	)
 	if not pinned:
-		return {"pins": [], "user": user_name}
+		return {"pins": [], "user": public_name}
 
 	event_ids = [row.event for row in pinned]
 	events = {
@@ -368,4 +370,4 @@ def get_public_pins(username=None, user=None, limit_start=0, limit=20):
 			continue
 		pins.append(_event_public_dict(event_row, meta_by_event.get(row.event)))
 
-	return {"pins": pins, "user": user_name}
+	return {"pins": pins, "user": public_name}
