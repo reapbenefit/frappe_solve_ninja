@@ -3,7 +3,12 @@ import random
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime, add_to_date
 from samaaja.api.common import custom_response
-from solve_ninja.utils import find_user_by_mobile, parse_request_data, validate_and_normalize_mobile
+from solve_ninja.utils import (
+	find_user_by_mobile,
+	is_administrator_account,
+	parse_request_data,
+	validate_and_normalize_mobile,
+)
 
 
 @frappe.whitelist()
@@ -11,9 +16,11 @@ from solve_ninja.utils import find_user_by_mobile, parse_request_data, validate_
 def generate_login_url():
 	"""
 	Generate a one-click login URL for a user identified by mobile number.
-	Caller must be logged in. Expects JSON/form with "mobile" field.
+	Caller must be a System Manager. Expects JSON/form with "mobile" field.
 	Returns a URL with sid that logs in the target user when opened.
 	"""
+	frappe.only_for("System Manager")
+
 	message = "Login URL generated successfully"
 	data = ""
 	status_code = 200
@@ -33,6 +40,9 @@ def generate_login_url():
 		enabled = frappe.get_cached_value("User", user_name, "enabled")
 		if not enabled:
 			return custom_response("User account is disabled", "", 403, True)
+
+		if is_administrator_account(user_name):
+			return custom_response("Not allowed for administrator accounts", "", 403, True)
 
 		original_user = frappe.session.user
 		frappe.local.login_manager.login_as(user_name)

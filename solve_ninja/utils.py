@@ -82,6 +82,11 @@ def get_doc_by_unique_id(unique_id):
 	return None
 
 
+def is_administrator_account(user):
+	"""True for Administrator and for anyone with the System Manager role."""
+	return user == "Administrator" or "System Manager" in frappe.get_roles(user)
+
+
 def find_user_by_mobile(mobile_input): #returns name, actual_mobile, username
 	"""
 	Generic method to find user by mobile number.

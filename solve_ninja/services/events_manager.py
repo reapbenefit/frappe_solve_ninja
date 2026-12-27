@@ -8,6 +8,7 @@ import requests
 from frappe.utils.file_manager import save_file
 
 from solve_ninja.models.result import Result
+from solve_ninja.safe_files import MEDIA, safe_filename
 from solve_ninja.utils import log_integration_request
 
 
@@ -125,7 +126,7 @@ class EventsManager:
         df = "attachment1" if attach_to_name else None
 
         return save_file(
-            fname=uploaded_file.filename,
+            fname=safe_filename(uploaded_file.filename, content, MEDIA),
             content=content,
             dt=dt,
             dn=attach_to_name,
@@ -152,7 +153,7 @@ class EventsManager:
         df = "attachment1" if attach_to_name else None
 
         return save_file(
-            fname=filename,
+            fname=safe_filename(filename, content, MEDIA),
             content=content,
             dt=dt,
             dn=attach_to_name,

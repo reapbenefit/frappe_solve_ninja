@@ -14,7 +14,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 import requests
-from solve_ninja.utils import find_user_by_mobile, log_integration_request
+from solve_ninja.utils import find_user_by_mobile, is_administrator_account, log_integration_request
 
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
@@ -683,6 +683,7 @@ def fetch_full_profile():
 
 @frappe.whitelist()
 def reset_password():
+    frappe.only_for("System Manager")
     logger.info('STARTS - reset password ------------')
     message='password changed successfully'
     data=1
@@ -696,6 +697,8 @@ def reset_password():
             user_db_docs = frappe.db.get_all('User', filters={'mobile_no':mobile_no },fields=['name'])
             if len(user_db_docs) > 0 :
                 user_doc = frappe.get_doc('User',user_db_docs[0])
+                if is_administrator_account(user_doc.name):
+                    frappe.throw(_("Not allowed for administrator accounts"), frappe.PermissionError)
                 user_doc.new_password=password
                 user_doc.save(ignore_permissions=True)
                 frappe.db.commit()
@@ -908,6 +911,7 @@ def delete_event(event):
 @frappe.whitelist(allow_guest=True)
 def search_users_(filters=None, raw=None, page_length=10, start=0):
     conditions = ""
+    values = {}
     start = frappe.utils.cint(start)
     page_length = frappe.utils.cint(page_length)
     filters = json.loads(filters) if filters else {}
@@ -921,7 +925,8 @@ def search_users_(filters=None, raw=None, page_length=10, start=0):
         limit = ""
         # # if filters.get("organization") and "System Manager" not in frappe.get_roles():
         if filters.get("organization"):
-            conditions += f" and u.org_id='{filters.get('organization')}'"
+            conditions += " and u.org_id = %(organization)s"
+            values["organization"] = str(filters.get("organization"))
     else:
         filters = {}
 
@@ -956,7 +961,7 @@ def search_users_(filters=None, raw=None, page_length=10, start=0):
             {limit} 
             {offset};
                         """
-        , as_dict=True)
+        , values, as_dict=True)
     for count, data in enumerate(users, 1):
         data["sr"] = count+start
         

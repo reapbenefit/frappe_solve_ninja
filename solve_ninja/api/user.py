@@ -43,8 +43,16 @@ def update_user_summary(mobile=None, username=None):
 		frappe.log_error(frappe.get_traceback(), "Update User Summary Error")
 		return custom_response("Failed to update user summary", None, 500, True)
 
+NEW_USER_FIELDS = (
+	"email", "mobile_no", "phone", "username", "first_name", "middle_name", "last_name", "full_name",
+	"gender", "birth_date", "age", "city", "state", "location", "language", "org_id", "bio",
+	"headline", "interest", "source_of_acquisition", "send_welcome_email",
+)
+
+
 @frappe.whitelist()
 def new():
+	frappe.only_for("System Manager")
 	user_data = json.loads(frappe.request.data)
 	try:
 		mobile_no = user_data.get("mobile_no")
@@ -76,7 +84,8 @@ def new():
 		user = frappe.get_doc(
 			{
 				"doctype": "User",
-				**user_data,
+				# Never accept roles, user_type or any other field that grants access.
+				**{field: user_data[field] for field in NEW_USER_FIELDS if field in user_data},
 			}
 		)
 		user.insert(ignore_permissions=True)
@@ -301,6 +310,10 @@ def logout(username=None):
 	Logout all sessions for a given username using Frappe's LoginManager.
 	If username is not provided, uses the current user.
 	"""
+	if username and username != frappe.session.user:
+		# Only an administrator may end somebody else's sessions.
+		frappe.only_for("System Manager")
+
 	message = "Logout successful"
 	status_code = 200
 	error = False

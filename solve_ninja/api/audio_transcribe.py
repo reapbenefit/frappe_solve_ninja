@@ -2,11 +2,12 @@ import frappe
 
 from sarvamai import SarvamAI
 from frappe.handler import upload_file
-import os, io, json
+import os, io, json, re
 from frappe.utils.file_manager import save_file
 import mimetypes
 import requests
 from urllib.parse import urlparse
+from solve_ninja.safe_files import AUDIO, recording_path, safe_filename
 from solve_ninja.services.speech_manager import SpeechManager
 from samaaja.api.common import custom_response
 from typing import Dict, Any
@@ -23,9 +24,10 @@ def transcribe_sarvam(file_url=None):
         return {"error": "Missing file URL"}
 
     # Local file path
-    file_path = frappe.get_site_path("public", file_url.replace("/files/", "files/"))
-
-    if not os.path.exists(file_path):
+    try:
+        file_path = recording_path(file_url, is_private=False)
+    except frappe.ValidationError:
+        frappe.clear_last_message()
         return {"error": "File not found"}
 
     try:
@@ -78,7 +80,7 @@ def upload_and_transcribe_sarvam():
         return {"error": str(e)}
 
 
-@frappe.whitelist(allow_guest=True)
+# Internal job only: start it with frappe.enqueue, never expose it to the internet.
 def upload_and_create_sarvam_job(audio_url, model=None, with_timestamps=1, with_diarization=0, num_speakers=None,callback_function=None, callback_kwargs=None):
 # async def upload_and_create_sarvam_job(audio_url, model=None, with_timestamps=1, with_diarization=0, num_speakers=None):
     """
@@ -178,6 +180,9 @@ def upload_and_create_sarvam_job(audio_url, model=None, with_timestamps=1, with_
 @frappe.whitelist(allow_guest=True)
 def get_sarvam_job_status(job_id: str):
     """Poll Sarvam batch job. When complete, returns transcript & artifacts list."""
+    # job_id becomes part of a folder name below.
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(job_id or "")):
+        frappe.throw(frappe._("Invalid job id"), frappe.ValidationError)
 
     client = SarvamAI(api_subscription_key=SARVAM_API_KEY)
 
@@ -252,7 +257,7 @@ def save_audio_from_url(audio_url: str, attach_to_doctype: str=None, attach_to_n
 
     # 4) Save via Frappe’s file manager (creates File doctype entry)
     file_doc = save_file(
-        fname=basename,
+        fname=safe_filename(basename, content, AUDIO),
         content=content,
         dt=attach_to_doctype,
         dn=attach_to_name,
