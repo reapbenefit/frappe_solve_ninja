@@ -19,6 +19,7 @@ from solve_ninja.access import (
     caller_address,
     is_service,
     limit_calls,
+    limit_visitors,
     may_act_for,
     require_act_for,
     require_own_mobile,
@@ -26,8 +27,6 @@ from solve_ninja.access import (
 
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
-API_KEY = "HeMflsqk-2yJu3Q5mDn9-C_LIasjTXF72n5qpae1GOQu-8Oe0i_Loc4wl3iJSBt-"
-INFERENCE_URL = "https://api.dhruva.ai4bharat.org/services/inference"
 
 
 import frappe
@@ -255,6 +254,7 @@ def add_user():
     """
     Public endpoint to add a new user using mobile number and optional metadata.
     """
+    limit_visitors("add_user", limit=500)
     logger.info('STARTS - adding a new user ------------')
     message = 'User added successfully'
     status_code = 200
@@ -1033,6 +1033,7 @@ def search_users_(filters=None, raw=None, page_length=10, start=0):
 def download_profile(user=None):
     if not user:
         user = frappe.session.user
+    require_act_for(user)
     
     doc = frappe.get_doc("User", user)
     file = None
@@ -1046,7 +1047,7 @@ def download_profile(user=None):
             r = requests.get(f"""https://quickchart.io/qr?text={params.get("text")}&centerImageUrl={params.get("centerImageUrl")}&size={params.get("size")}""")
             file_args = {
                 "doctype": "File",
-                "file_name": f"{user}.png",
+                "file_name": f"profile-{frappe.generate_hash(length=16)}.png",
                 "content": r.content,
                 "is_private": 0,
             }

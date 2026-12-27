@@ -112,7 +112,7 @@ class TestUploads(SecurityTestCase):
 		response = MagicMock(content=PNG, headers={})
 		with patch("solve_ninja.services.events_manager.save_file") as save:
 			EventsManager._save_uploaded_file(upload("../../evil.png", PNG), None)
-			with patch("solve_ninja.services.events_manager.requests.get", return_value=response):
+			with patch("solve_ninja.services.events_manager.fetch_public_url", return_value=response):
 				EventsManager._save_file_from_url("https://example.com/x/evil.html", None)
 		names = [call.kwargs["fname"] for call in save.call_args_list]
 
@@ -124,7 +124,7 @@ class TestUploads(SecurityTestCase):
 		response = MagicMock(content=OGG, headers={})
 		with (
 			patch.object(audio_transcribe, "save_file") as save,
-			patch.object(audio_transcribe.requests, "get", return_value=response),
+			patch.object(audio_transcribe, "fetch_public_url", return_value=response),
 		):
 			audio_transcribe.save_audio_from_url("https://example.com/voice.oga")
 		names.append(save.call_args.kwargs["fname"])

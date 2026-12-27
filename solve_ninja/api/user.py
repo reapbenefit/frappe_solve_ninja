@@ -13,7 +13,7 @@ from solve_ninja.utils import find_user_by_mobile
 import requests
 from solve_ninja.utils import parse_request_data
 from solve_ninja.services.glific_manager import GlificManager
-from solve_ninja.access import require_act_for, require_own_mobile, save_review
+from solve_ninja.access import limit_visitors, require_act_for, require_own_mobile, save_review
 
 @frappe.whitelist()
 def update_user_summary(mobile=None, username=None):
@@ -429,6 +429,7 @@ def get_sessions_to_clear(user=None, keep_current=False, device=None):
 
 @frappe.whitelist(allow_guest=True)
 def add_contact_to_glific():
+	limit_visitors("add_contact_to_glific", limit=500)
 	try:
 		request_data = parse_request_data()
 		return GlificManager.create_contact(request_data).to_custom_response()

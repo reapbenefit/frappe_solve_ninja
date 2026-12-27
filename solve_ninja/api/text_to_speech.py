@@ -4,14 +4,15 @@ import base64
 import requests
 from frappe.utils.file_manager import save_file_on_filesystem
 from frappe.utils import logger
+from solve_ninja.access import require_trusted_caller
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
 
-API_KEY = "HeMflsqk-2yJu3Q5mDn9-C_LIasjTXF72n5qpae1GOQu-8Oe0i_Loc4wl3iJSBt-"
 INFERENCE_URL = "https://api.dhruva.ai4bharat.org/services/inference"
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 def text_to_speech():
+    require_trusted_caller()
     logger.info('STARTS - text_to_speech transcribe_audio  ------------')
     try:
         data = json.loads(frappe.request.data)
@@ -32,7 +33,7 @@ def text_to_speech():
 
         inference_inputs = [{"source": input_text}]
 
-        headers = {"authorization": API_KEY}
+        headers = {"authorization": frappe.conf.get("dhruva_api_key")}
 
         response = requests.post(
             f"{INFERENCE_URL}/tts?serviceId={service_id}",

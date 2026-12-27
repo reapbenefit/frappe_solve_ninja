@@ -64,13 +64,16 @@ def require_whatsapp():
 	Glific must send the site config value `whatsapp_secret` in the X-Whatsapp-Secret header.
 	Until `whatsapp_secret` is set the functions stay open, so set it before going live.
 	"""
+	if frappe.conf.get("whatsapp_secret") and not is_service() and not has_whatsapp_secret():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def has_whatsapp_secret():
+	"""True when the request carries the configured WhatsApp secret. Always False until one is configured."""
 	secret = frappe.conf.get("whatsapp_secret")
-	if not secret or is_service():
-		return
 	request = getattr(frappe.local, "request", None)
 	sent = (request.headers.get("X-Whatsapp-Secret") if request else None) or ""
-	if not hmac.compare_digest(sent.encode(), str(secret).encode()):
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	return bool(secret) and hmac.compare_digest(sent.encode(), str(secret).encode())
 
 
 def is_trusted_link(url):
@@ -106,6 +109,23 @@ def save_review(doctype, data):
 	review.flags.ignore_permissions = 1
 	review.save()
 	return {"review": review.name, "status": review.status}
+
+
+def is_trusted_caller():
+	"""A service, or WhatsApp with the secret."""
+	return is_service() or has_whatsapp_secret()
+
+
+def require_trusted_caller():
+	"""For functions no website uses and that cost money or reveal data."""
+	if not is_trusted_caller():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def limit_visitors(name, limit, seconds=60 * 60):
+	"""Limit calls per internet address. Many people can share one address, so keep `limit` high."""
+	if not is_trusted_caller():
+		limit_calls(name, caller_address(), limit, seconds)
 
 
 def limit_calls(name, identity, limit, seconds):

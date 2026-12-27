@@ -8,11 +8,14 @@ import pdfkit
 from PyPDF2 import PdfReader, PdfWriter
 import io
 from frappe.utils.file_manager import save_file_on_filesystem
+from solve_ninja.access import is_trusted_caller, require_act_for
 
 @frappe.whitelist(allow_guest=True)
 def get_certificate(user, project):
-	frappe.flags.ignore_permissions = True
 	user = frappe.db.exists("User", f"{user}@solveninja.org")
+	if not is_trusted_caller():
+		require_act_for(user)
+	frappe.flags.ignore_permissions = True
 	if not user:
 		frappe.throw(_("User not found."))
 	project = frappe.db.exists("Project", project)
@@ -74,7 +77,7 @@ def get_certificate(user, project):
 	}
 
 	frappe.flags.ignore_permissions = False
-	file_name="JalUtsav/"+user+"Certificate.pdf"
+	file_name="JalUtsav/Certificate-"+frappe.generate_hash(length=16)+".pdf"
 	is_private=False
 	content = get_pdf(html, options=options_)
 	file_path = save_file_on_filesystem(file_name,
