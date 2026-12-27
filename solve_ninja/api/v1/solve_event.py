@@ -10,6 +10,7 @@ from solve_ninja.utils import (
 	update_ninja_profile_unique_id,
 	log_integration_request,
 )
+from solve_ninja.access import require_whatsapp
 
 
 def _marketplace_request_data():
@@ -437,6 +438,7 @@ def event_checkin(mobile=None, event_id=None, whatsapp_name=None):
 	Returns:
 	- Success response with participation details
 	"""
+	require_whatsapp()
 	request_data = {}
 	error_data = None
 	user_name = None
@@ -779,6 +781,7 @@ def program_checkin(mobile=None, program_id=None, whatsapp_name=None):
 	Returns:
 	- Success response with participation details
 	"""
+	require_whatsapp()
 	try:
 		# Parse request data from JSON body if available
 		try:
@@ -1205,6 +1208,10 @@ def set_solve_event_cover_image(event_id=None, file_url=None, name=None, cover_i
 
 	if not frappe.db.exists("Solve Event", docname):
 		frappe.throw(f"Solve Event not found: {docname}")
+
+	is_owner = frappe.db.get_value("Solve Event", docname, "owner") == frappe.session.user
+	if not is_owner and not frappe.has_permission("Solve Event", "write", docname):
+		frappe.throw("Only the event's creator can change its cover image", frappe.PermissionError)
 
 	frappe.db.set_value("Solve Event", docname, "cover_image", url)
 

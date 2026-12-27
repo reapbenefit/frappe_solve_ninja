@@ -7,6 +7,7 @@ import frappe
 import requests
 from frappe.utils.file_manager import save_file
 
+from solve_ninja.access import may_act_for
 from solve_ninja.models.result import Result
 from solve_ninja.safe_files import MEDIA, safe_filename
 from solve_ninja.utils import log_integration_request
@@ -34,6 +35,9 @@ class EventsManager:
                 event_id and frappe.db.exists("Events", event_id)
             )
             attach_dn = event_id if event_exists else None
+            if event_exists and not may_act_for(frappe.db.get_value("Events", event_id, "user")):
+                result = Result.bad_request(message="You can only add files to your own actions")
+                return result
 
             uploaded_file = frappe.request.files.get("file")
             source_url = cls._get_source_url(request_data)

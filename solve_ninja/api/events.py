@@ -1,4 +1,5 @@
 import frappe
+from solve_ninja.access import is_service, may_act_for, save_review
 import json
 from frappe import _
 from frappe.exceptions import DuplicateEntryError
@@ -88,15 +89,20 @@ def get_action_html(action):
 @frappe.whitelist(allow_guest=True)
 def submit_event_review(action):
     # frappe.errprint(action)
-    action = json.loads(action)
-    if not frappe.db.exists("Events Review", action.get("review")):
-        frappe.throw("Invalid Review.")
-    
-    review = frappe.get_doc("Events Review", action.get("review"))
-    review.update(action)
-    review.flags.ignore_permissions = 1
-    review.save()
-    return action
+    return save_review("Events Review", action)
+
+def _refuse_other_people(data, event_id=None):
+    """Members may only write their own actions. Services may write for anyone."""
+    if is_service():
+        return None
+    if event_id and not may_act_for(frappe.db.get_value("Events", event_id, "user")):
+        return custom_response(message=_("Not permitted"), status_code=403, error=True)
+    # Members cannot approve their action or award themselves skills.
+    for field in ("owner", "name", "status", "verified_by", "highlight", "skills"):
+        data.pop(field, None)
+    data["user"] = frappe.session.user
+    return None
+
 
 @frappe.whitelist()
 def create_events():
@@ -109,11 +115,15 @@ def create_events():
         if not data:
             return custom_response(message=_("Missing JSON body"), status_code=400, error=True)
 
+        method = frappe.request.method.upper()
+        existing = method == "PUT" and frappe.db.exists("Events", data.get("event_id") or "")
+        refused = _refuse_other_people(data, existing)
+        if refused:
+            return refused
+
         skills = data.pop("skills", None)
         event_id = data.get("event_id")
         data["doctype"] = "Events"
-
-        method = frappe.request.method.upper()
 
         if method == "PUT":
             if not event_id or not frappe.db.exists("Events", event_id):
@@ -400,6 +410,10 @@ def update_events():
         validation_error = _validate_update_request(data)
         if validation_error:
             return validation_error
+
+        refused = _refuse_other_people(data, data.get("event_id"))
+        if refused:
+            return refused
 
         # Extract skills and event_id
         skills = data.pop("skills", None)

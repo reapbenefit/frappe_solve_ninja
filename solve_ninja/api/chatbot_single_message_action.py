@@ -3,6 +3,7 @@ import frappe
 from solve_ninja.api.single_message_action import _profile_url_for_user, record_action_for_user
 from solve_ninja.services.events_manager import EventsManager
 from solve_ninja.utils import find_user_by_mobile, parse_request_data
+from solve_ninja.access import require_whatsapp
 
 NEEDS_REGISTRATION_MESSAGE = (
 	"No account found with this mobile number. Please sign up or register first."
@@ -39,6 +40,7 @@ def record_action(
 	Glific flow with a summary (title, hours, skills, profile_url, events_url) and
 	skip the Momentum badge HSM for that event.
 	"""
+	require_whatsapp()
 	data = _request_fields(
 		mobile=mobile,
 		text=text,

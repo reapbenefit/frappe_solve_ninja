@@ -15,6 +15,14 @@ from frappe import _
 from frappe.utils import flt
 import requests
 from solve_ninja.utils import find_user_by_mobile, is_administrator_account, log_integration_request
+from solve_ninja.access import (
+    caller_address,
+    is_service,
+    limit_calls,
+    may_act_for,
+    require_act_for,
+    require_own_mobile,
+)
 
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
@@ -92,6 +100,7 @@ def add_event():
         })
 
         event_doc.user = f"{event_data.get('mobile')}@solveninja.org"
+        require_act_for(event_doc.user)
         event_doc.type = event_data.get("type")
         event_doc.sub_type = event_data.get("sub_type")
         event_doc.category = event_data.get("category")
@@ -137,6 +146,7 @@ def highlight_event(username, event_id):
         logger.info(frappe.request)
         user_docs = frappe.db.get_all('User', filters={'username':username},fields=['name'])
         
+        require_act_for(user_docs[0].name if user_docs else None)
         user_events= frappe.db.get_all('Events',filters={'user':user_docs[0].name},fields=['name'])
         for event in user_events:
             
@@ -211,6 +221,7 @@ def search_users():
                         'characteristics':str(action_ant_badge.description).split("^")[1].strip().split("\n"),
                     }
             user["persona"] = persona               
+            user.pop("name", None)  # contains the phone number
 
 
         data = users    
@@ -393,6 +404,7 @@ def update_user():
     ask_pass_update() concurrency failures on the shared email_user_password default.
     Does not push profile fields back to Glific.
     """
+    require_own_mobile()
     message = 'User updated successfully'
     status_code = 200
     error = False
@@ -605,6 +617,7 @@ def validate_and_normalize_mobile(mobile):
 
 @frappe.whitelist()
 def fetch_profile():
+    require_own_mobile()
     logger.info('STARTS - fetch profile ------------')
     message='success'
     data=''
@@ -637,6 +650,8 @@ def fetch_profile():
 
 @frappe.whitelist(allow_guest=True)
 def fetch_full_profile():
+    if not is_service():
+        limit_calls("fetch_full_profile", caller_address(), limit=300, seconds=60 * 60)
     logger.info('STARTS - fetch full profile ------------')
     message='success'
     data = {
@@ -651,6 +666,12 @@ def fetch_full_profile():
         if not user_name:
             message='User not found with mobile no '+mobile_no
             status_code=400
+            return custom_response(message,data,status_code,error)
+
+        if not may_act_for(user_name):
+            # Others only learn that the number is registered.
+            data["mobile"] = mobile_no
+            data["registered"] = True
             return custom_response(message,data,status_code,error)
 
         user_profile_link = frappe.utils.get_url("/user-profile") + "/"
@@ -1004,6 +1025,8 @@ def search_users_(filters=None, raw=None, page_length=10, start=0):
         users = users_
         if not filters or filters.get("recent_rank_based_on"):
             users = users[0:page_length]
+    for user in users:
+        user.pop("name", None)  # contains the phone number
     return users
 
 @frappe.whitelist()
@@ -1161,7 +1184,8 @@ def build_user_doc(user_data, mobile):
         'gender': user_data.get("gender"),
         'age': user_data.get("age"),
         'birth_date': frappe.utils.getdate(user_data.get("dob")) if user_data.get("dob") else None,
-        'new_password': mobile
+        # Members log in with a code. The phone number must never be the password.
+        'new_password': frappe.generate_hash(length=32)
     })
 
     assign_org(user_doc, user_data.get("org_id"))
@@ -1356,6 +1380,7 @@ def get_action_count():
     Public endpoint to fetch the number of events associated with a user based on their mobile number.
     Supports GET request with ?mobile=<number>
     """
+    require_own_mobile()
     message = 'success'
     data = {}
     status_code = 200

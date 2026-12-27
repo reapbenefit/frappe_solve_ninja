@@ -13,6 +13,7 @@ from solve_ninja.utils import find_user_by_mobile
 import requests
 from solve_ninja.utils import parse_request_data
 from solve_ninja.services.glific_manager import GlificManager
+from solve_ninja.access import require_act_for, require_own_mobile, save_review
 
 @frappe.whitelist()
 def update_user_summary(mobile=None, username=None):
@@ -30,6 +31,8 @@ def update_user_summary(mobile=None, username=None):
 			frappe.throw(f"User not found with username {username}")
 			
 	#call an API endpoint to update the user summary
+	require_act_for(frappe.db.get_value("User", {"username": username}))
+
 	try:
 		response = requests.post(
 		f"{frappe.conf.get('cmp_backend_base_url')}/ai/profile_summary/{username}",
@@ -98,17 +101,7 @@ def new():
 
 @frappe.whitelist(allow_guest=True)
 def submit_user_review(review):
-	# frappe.errprint(action)
-	review_update = json.loads(review)
-	frappe.errprint(review)
-	if not frappe.db.exists("User Review", review_update.get("review")):
-		frappe.throw("Invalid Review.")
-	
-	review = frappe.get_doc("User Review", review_update.get("review"))
-	review.update(review_update)
-	review.flags.ignore_permissions = 1
-	review.save()
-	return review
+	return save_review("User Review", review)
 
 @frappe.whitelist(allow_guest=True)
 def get_ninjas(verified=False, page_length=None, start=0):
@@ -145,6 +138,7 @@ def get_ninjas(verified=False, page_length=None, start=0):
 	result = query.run(as_dict=True)
 	
 	for row in result:
+		row.pop("name", None)  # contains the phone number
 		if frappe.conf.get("cmp_base_url"):
 			row.user_profile = f"{frappe.conf.get('cmp_base_url')}/user-profile/{row.username}"
 		else:
@@ -201,6 +195,7 @@ def get_contributions():
 	Public endpoint to fetch the number of events associated with a user based on their mobile number.
 	Supports GET request with ?mobile=<number>&from_date=<YYYY-MM-DD>&to_date=<YYYY-MM-DD>
 	"""
+	require_own_mobile()
 	message = 'success'
 	data = {}
 	status_code = 200
@@ -257,6 +252,7 @@ def get_ninja_profile():
 	Expects JSON with mobile field or GET parameter ?mobile=<number>
 	Returns only Ninja Profile doctype data.
 	"""
+	require_own_mobile()
 	message = "Ninja profile fetched successfully"
 	status_code = 200
 	error = False

@@ -3,6 +3,7 @@ import asyncio
 import threading
 from frappe.utils import logger
 import httpx
+from solve_ninja.access import require_whatsapp
 
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
@@ -11,6 +12,7 @@ logger = frappe.logger("api", allow_site=True, file_count=50)
 @frappe.whitelist(allow_guest=True)
 def transcribe_audio(audio_url,contact_id,flow_id):    
     #logger.info(f"transcribe_audio called with audio_url: {audio_url}, contact_id: {contact_id}, flow_id: {flow_id}")
+    require_whatsapp()
     frappe.enqueue(
         "solve_ninja.api.audio_transcribe.upload_and_create_sarvam_job",
         queue='short',
@@ -38,6 +40,7 @@ def send_audio_output(text, contact_id,flow_id):
 
 @frappe.whitelist(allow_guest=True)
 def initialize_chat(user_mobile_no,user_msg,contact_id,flow_id):      
+    require_whatsapp()
     user_email = str(user_mobile_no)+'@solveninja.org'
     
     api_base_url = frappe.conf.get("cmp_backend_base_url")
@@ -56,6 +59,7 @@ def initialize_chat(user_mobile_no,user_msg,contact_id,flow_id):
 
 @frappe.whitelist(allow_guest=True)
 def continue_chat(action_uuid,last_user_message,contact_id,flow_id):
+    require_whatsapp()
     api_base_url = frappe.conf.get("cmp_backend_base_url")
     url = f"{api_base_url}/ai/basic_action_chat"
     payload = {
@@ -72,6 +76,7 @@ def continue_chat(action_uuid,last_user_message,contact_id,flow_id):
     
 @frappe.whitelist(allow_guest=True)
 def extract_action_metadata(action_uuid,contact_id,flow_id):
+    require_whatsapp()
     api_base_url = frappe.conf.get("cmp_backend_base_url")
     url = f"{api_base_url}/ai/extract_action_metadata?action_uuid={action_uuid}"
 
