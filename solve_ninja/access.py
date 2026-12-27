@@ -64,13 +64,16 @@ def require_whatsapp():
 	Glific must send the site config value `whatsapp_secret` in the X-Whatsapp-Secret header.
 	Until `whatsapp_secret` is set the functions stay open, so set it before going live.
 	"""
+	if frappe.conf.get("whatsapp_secret") and not is_service() and not has_whatsapp_secret():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def has_whatsapp_secret():
+	"""True when the request carries the configured WhatsApp secret. Always False until one is configured."""
 	secret = frappe.conf.get("whatsapp_secret")
-	if not secret or is_service():
-		return
 	request = getattr(frappe.local, "request", None)
 	sent = (request.headers.get("X-Whatsapp-Secret") if request else None) or ""
-	if not hmac.compare_digest(sent.encode(), str(secret).encode()):
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	return bool(secret) and hmac.compare_digest(sent.encode(), str(secret).encode())
 
 
 def is_trusted_link(url):

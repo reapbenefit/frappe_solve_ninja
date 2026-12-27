@@ -82,6 +82,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_datetime, now_datetime
 
+from solve_ninja.access import has_whatsapp_secret, is_service, may_act_for
 from solve_ninja.utils import log_integration_request, validate_and_normalize_mobile
 
 SERVICE_NAME = "User Consent API"
@@ -194,6 +195,23 @@ def _resolve_user(user=None, mobile=None, allow_session_fallback=True):
 			return session_user
 
 	frappe.throw(_("Either user or mobile is required."))
+
+
+def _require_consent_access(user, channel=None):
+	"""
+	Consent belongs to a person, often a child: never trust a phone number on its own.
+
+	On the web only the logged-in person may read or give their consent. WhatsApp must send the
+	secret (see solve_ninja.access). Unlike other WhatsApp functions this stays closed until
+	`whatsapp_secret` is configured. System Managers are always allowed.
+	"""
+	if is_service():
+		return
+	if channel != "whatsapp_bot" and may_act_for(user):
+		return
+	if channel != "web_app" and has_whatsapp_secret():
+		return
+	frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 
 def _get_active_documents_map():
@@ -499,6 +517,8 @@ def capture_user_consent(
 				)
 			)
 
+		_require_consent_access(resolved_user, channel_val)
+
 		age_band_val = (params.get("age_band") or "").strip()
 		if age_band_val not in VALID_AGE_BANDS:
 			frappe.throw(
@@ -566,7 +586,8 @@ def capture_user_consent(
 				consent_already_completed,
 			)
 
-		consented_at_raw = params.get("consented_at")
+		# Only WhatsApp and administrators may report an earlier time.
+		consented_at_raw = params.get("consented_at") if channel_val == "whatsapp_bot" or is_service() else None
 		consented_at_val = get_datetime(consented_at_raw) if consented_at_raw else now_datetime()
 
 		req = _get_bound_request()
@@ -643,6 +664,7 @@ def get_user_consent_status(user=None, mobile=None):
 		}
 	"""
 	resolved_user = _resolve_user(user=user, mobile=mobile, allow_session_fallback=True)
+	_require_consent_access(resolved_user)
 	active_map = _get_active_documents_map()
 
 	if not frappe.db.exists("DocType", "User Consent"):

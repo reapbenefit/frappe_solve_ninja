@@ -444,7 +444,6 @@ class CommunityHelpManager:
 				items.append(
 					{
 						"id": row.name,
-						"user": row.user,
 						"how_can_help": row.how_can_help,
 						"status": row.status,
 						"creation": row.creation,
@@ -662,7 +661,6 @@ class CommunityHelpManager:
 			"title": get("title") or "",
 			"author": author_name,
 			"author_username": author_doc.get("username") or "",
-			"author_user": user,
 			"postedOn": posted_on,
 			"postedLabel": format_posted_label(creation),
 			"city": get("city") or "",
