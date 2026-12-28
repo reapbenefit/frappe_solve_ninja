@@ -24,7 +24,8 @@ from solve_ninja.api.marketplace_utils import (
 	resolve_theme_id_for_category,
 	skills_by_event_ids,
 )
-from solve_ninja.api.profile import disallow_special_users, load_user
+from solve_ninja.access import hide_contacts
+from solve_ninja.api.profile import PUBLIC_ACTIONS_MAX, disallow_special_users, load_user
 
 
 DEFAULT_LIMIT = 20
@@ -41,7 +42,19 @@ def _truncate(text, max_len=DESCRIPTION_MAX_LEN):
 	return text[: max_len - 1].rstrip() + "…"
 
 
+def _load_profile_user(username):
+	"""User IDs contain phone numbers, so visitors may only look people up by username."""
+	if frappe.session.user == "Guest" and (not username or username == "me" or "@" in str(username)):
+		frappe.throw(_("Login required"), frappe.PermissionError)
+	user = load_user(username)
+	disallow_special_users(user.name)
+	return user
+
+
 def _user_event_rows(user_name: str) -> List[Dict[str, Any]]:
+	# Import accounts own hundreds of thousands of actions: visitors must not be able to load them.
+	if frappe.session.user == "Guest" and frappe.db.count("Events", {"user": user_name}) > PUBLIC_ACTIONS_MAX:
+		return []
 	return frappe.db.sql(
 		"""
 		SELECT
@@ -99,8 +112,7 @@ def get_milestone_themes_summary(username=None):
 	Folders are config-driven (Milestone Theme DocType). Actions are grouped by
 	Events.category → mapped theme; unmapped/blank categories go to Unsure.
 	"""
-	user = load_user(username)
-	disallow_special_users(user.name)
+	user = _load_profile_user(username)
 
 	catalog = get_milestone_theme_catalog()
 	themes = catalog.get("themes") or []
@@ -144,8 +156,7 @@ def get_milestone_theme_actions(username=None, theme=None, limit=DEFAULT_LIMIT, 
 
 	Uses skills_by_event_ids + Events Metadata (same as community/saved cards).
 	"""
-	user = load_user(username)
-	disallow_special_users(user.name)
+	user = _load_profile_user(username)
 
 	theme_id = (theme or "").strip()
 	if not theme_id:
@@ -182,6 +193,8 @@ def get_milestone_theme_actions(username=None, theme=None, limit=DEFAULT_LIMIT, 
 	meta_map = get_metadata_map_for_events(event_ids)
 	skills_map = skills_by_event_ids(event_ids)
 
+	# Hide before shortening, so a cut-off number is not missed.
+	public_text = hide_contacts if frappe.session.user == "Guest" else (lambda text: text)
 	actions = []
 	for row in page:
 		meta = meta_map.get(row.event_id) or {}
@@ -190,8 +203,8 @@ def get_milestone_theme_actions(username=None, theme=None, limit=DEFAULT_LIMIT, 
 		actions.append(
 			{
 				"event_id": row.event_id,
-				"title": row.title or "",
-				"description": _truncate(row.description),
+				"title": public_text(row.title) or "",
+				"description": _truncate(public_text(row.description)),
 				"type": row.type or "",
 				"category": row.category or "",
 				"date_of_action": row.date_of_action,
@@ -199,7 +212,7 @@ def get_milestone_theme_actions(username=None, theme=None, limit=DEFAULT_LIMIT, 
 				"hours_invested": row.hours_invested,
 				"attachment1": public_file_url(row.attachment1),
 				"attachment2": public_file_url(row.attachment2),
-				"location": location,
+				"location": public_text(location),
 				"is_pinned": bool(meta.get("is_pinned")),
 				"grid_position": meta.get("grid_position", 0),
 				"views": view_count,

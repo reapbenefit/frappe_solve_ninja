@@ -8,6 +8,7 @@ Community marketplace feed APIs (public actions across users).
 import frappe
 from frappe.utils import cint
 
+from solve_ninja.access import hide_contacts
 from solve_ninja.api.events_metadata import get_metadata_map_for_events
 from solve_ninja.api.marketplace_utils import (
 	fetch_authors,
@@ -85,6 +86,8 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 	)
 	skills_map = skills_by_event_ids(event_ids)
 
+	# Hide before shortening, so a cut-off number is not missed.
+	public_text = hide_contacts if frappe.session.user == "Guest" else (lambda text: text)
 	actions = []
 	for row in rows:
 		author_doc = authors.get(row.author_user)
@@ -98,15 +101,15 @@ def get_public_actions(limit_start=0, limit=DEFAULT_LIMIT):
 		actions.append(
 			{
 				"event_id": row.event_id,
-				"title": row.title or "",
-				"description": _truncate(row.description),
+				"title": public_text(row.title) or "",
+				"description": _truncate(public_text(row.description)),
 				"type": row.type or "",
 				"category": row.category or "",
 				"date_of_action": row.date_of_action,
 				"creation": row.creation,
 				"attachment1": public_file_url(row.attachment1),
 				"attachment2": public_file_url(row.attachment2),
-				"location": location,
+				"location": public_text(location),
 				"views": view_count,
 				"view_count": view_count,
 				"author": {

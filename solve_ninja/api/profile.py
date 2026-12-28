@@ -8,13 +8,80 @@ from frappe.utils import logger
 from solve_ninja.api.follow import session_follows
 from solve_ninja.api.profile_edit import serialize_portfolio
 from solve_ninja.models.user_portfolio import UserPortfolio
-from solve_ninja.access import hide_private, may_act_for, require_act_for
+from solve_ninja.access import hide_contacts, hide_private, limit_visitors, may_act_for, public_name, require_act_for
 
 logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
 
-@frappe.whitelist()
+# The only fields a visitor without a login receives.
+PUBLIC_USER_FIELDS = ("first_name", "last_name", "full_name", "username", "bio")
+PUBLIC_NINJA_FIELDS = ("ninja_level", "followers_count", "following_count", "project_views", "hours_invested", "contributions")
+PUBLIC_ACTION_FIELDS = (
+	"event_id", "title", "type", "category", "description", "date_of_action", "hours_invested", "attachment1",
+	"attachment2", "is_pinned", "metadata_location", "location_name", "views", "view_count",
+)  # fmt: skip
+PUBLIC_ACTION_TEXTS = ("title", "description", "metadata_location", "location_name")
+# Import accounts own hundreds of thousands of actions: loading them would block the site.
+PUBLIC_ACTIONS_MAX = 2000
+
+
+def get_public_profile(username):
+	"""Profile for visitors who are not logged in: only what the page shows, never contact details."""
+	from solve_ninja.api.events_metadata import get_project_views_for_user
+
+	limit_visitors("get_user_profile", limit=3000)
+	# User IDs contain phone numbers, so visitors may only look people up by username.
+	if not username or username == "me" or "@" in str(username):
+		frappe.throw(_("Login required"), frappe.PermissionError)
+	user = load_user(str(username))
+	disallow_special_users(user.name)
+	if not user.enabled:
+		raise frappe.DoesNotExistError(f"User '{username}' not found")
+
+	ninja, metadata, partner = get_user_related_docs(user.name)
+	portfolio = serialize_portfolio(metadata)
+	views = get_project_views_for_user(user.name)
+	current = {field: hide_contacts(user.get(field) or "") for field in PUBLIC_USER_FIELDS}
+	for field in ("first_name", "full_name"):
+		current[field] = public_name(user.get(field))
+	for field in ("user_image", "banner_image"):
+		current[field] = f"{frappe.utils.get_url()}{user.get(field)}" if user.get(field) else None
+	current.update(
+		tagline=hide_contacts(portfolio["tagline"]),
+		city=portfolio["city"],
+		state=portfolio["state"],
+		is_verified=bool(frappe.db.exists("User Review", {"user": user.name, "status": "Accepted"})),
+		is_following=False,
+		is_logged_in=False,
+		project_views=views,
+		views=views,
+		partner={"partner_name": partner.partner_name or "", "partner_logo": partner.partner_logo or ""} if partner else None,
+	)
+	actions = []
+	if frappe.db.count("Events", {"user": user.name}) <= PUBLIC_ACTIONS_MAX:
+		actions = _get_user_actions(user.name)[0]
+	return hide_private(
+		{
+			"current_user": current,
+			"ninja_profile": {field: ninja.get(field) for field in PUBLIC_NINJA_FIELDS} if ninja else None,
+			"user_metadata": {"active_since": metadata.get("active_since")} if metadata else None,
+			"project_views": views,
+			"actions": [
+				{field: hide_contacts(row.get(field)) if field in PUBLIC_ACTION_TEXTS else row.get(field) for field in PUBLIC_ACTION_FIELDS}
+				for row in actions
+			],
+			**{
+				key: [{field: hide_contacts(value) for field, value in row.items()} for row in portfolio[key]]
+				for key in ("experience", "education", "interests")
+			},
+		}
+	)
+
+
+@frappe.whitelist(allow_guest=True)
 def get_user_profile(username=None):
+	if frappe.session.user == "Guest":
+		return get_public_profile(username)
 	user = load_user(username)
 	disallow_special_users(user.name)
 
