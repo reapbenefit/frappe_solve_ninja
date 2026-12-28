@@ -2,6 +2,7 @@ import frappe
 from frappe import qb
 from frappe.query_builder.functions import Count, Sum
 from samaaja.api.common import custom_response
+from solve_ninja.access import is_service
 
 @frappe.whitelist(allow_guest=True)
 def get_subcategories_user_tag_wise_stats():
@@ -59,7 +60,7 @@ def get_subcategories_user_tag_wise_stats():
     return user_tags_stats
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def get_addresses():
     """
     Get addresses/events with optional field selection and filtering.
@@ -71,7 +72,11 @@ def get_addresses():
     - subCategory: Filter by subcategory name (optional)
     """
     import json
-    
+
+    # Descriptions contain phone numbers, and the full list is very large.
+    if not is_service():
+        frappe.throw("Not permitted", frappe.PermissionError)
+
     available_fields = {
         'event_id': 'events.name AS event_id',
         'latitude': 'CAST(location.latitude AS FLOAT8) AS latitude',

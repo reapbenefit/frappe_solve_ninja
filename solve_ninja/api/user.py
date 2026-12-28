@@ -13,7 +13,7 @@ from solve_ninja.utils import find_user_by_mobile
 import requests
 from solve_ninja.utils import parse_request_data
 from solve_ninja.services.glific_manager import GlificManager
-from solve_ninja.access import limit_visitors, require_act_for, require_own_mobile, save_review
+from solve_ninja.access import EMAIL, limit_visitors, public_name, require_act_for, require_own_mobile, save_review
 
 @frappe.whitelist()
 def update_user_summary(mobile=None, username=None):
@@ -135,10 +135,13 @@ def get_ninjas(verified=False, page_length=None, start=0):
 	if start:
 		query = query.offset(start)
 	# Run the query with debug enabled
-	result = query.run(as_dict=True)
-	
+	# A few usernames are an email address: leave those members out.
+	result = [row for row in query.run(as_dict=True) if not EMAIL.search(row.username or "")]
+
 	for row in result:
 		row.pop("name", None)  # contains the phone number
+		row.full_name = public_name(row.full_name)
+		row.verified_by = bool(row.verified_by)  # pages only need to know whether, not by whom
 		if frappe.conf.get("cmp_base_url"):
 			row.user_profile = f"{frappe.conf.get('cmp_base_url')}/user-profile/{row.username}"
 		else:

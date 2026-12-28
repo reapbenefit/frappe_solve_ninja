@@ -23,6 +23,11 @@ PRIVATE_KEYS = frozenset(
 	}
 )  # fmt: skip
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# Indian mobile numbers: 10 digits starting with 6-9, with or without +91 / 0, written together or in groups.
+PHONE = re.compile(
+	r"(?<!\d)(?:(?:\+?91|0)[\s.-]?)?"
+	r"[6-9](?:\d{9}|\d{4}[\s.-]\d{5}|\d{2}[\s.-]\d{3}[\s.-]\d{4}|\d{3}[\s.-]\d{3}[\s.-]\d{3})(?!\d)"
+)
 
 
 def is_service():
@@ -139,6 +144,19 @@ def limit_calls(name, identity, limit, seconds):
 
 def caller_address():
 	return getattr(frappe.local, "request_ip", None) or "unknown"
+
+
+def public_name(name):
+	"""A name safe to show anyone: some members only have their phone number or email as a name."""
+	name = str(name or "").strip()
+	if EMAIL.search(name) or len(re.sub(r"\D", "", name)) >= 10:
+		return "Solve Ninja"
+	return name
+
+
+def hide_contacts(text):
+	"""Text without phone numbers or email addresses."""
+	return PHONE.sub("[hidden]", EMAIL.sub("[hidden]", text)) if isinstance(text, str) else text
 
 
 def hide_private(data):
