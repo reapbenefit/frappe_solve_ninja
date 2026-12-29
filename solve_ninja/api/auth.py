@@ -319,9 +319,10 @@ def verify_otp_login(mobile, otp, redirect_to=None):
 
 
 def _is_not_opted_in(response):
-	"""True when Glific refused a message because the contact has not opted in."""
+	"""True when Glific refused a message because the contact has not opted in. It words this in two ways."""
 	errors = (safe_get(response, "errors") or []) + (safe_get(response, "data", "sendHsmMessage", "errors") or [])
-	return any("not opted in" in str(error.get("message")).lower() for error in errors)
+	messages = [str(error.get("message")).lower() for error in errors]
+	return any("not opted in" in message or "invalid bsp status" in message for message in messages)
 
 
 def _opt_in_existing_contact(glific_settings, mobile, name):

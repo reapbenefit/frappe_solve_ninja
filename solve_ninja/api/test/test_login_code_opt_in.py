@@ -12,6 +12,7 @@ from solve_ninja.solve_ninja.doctype.glific_settings.glific_settings import Glif
 
 SENT = {"data": {"sendHsmMessage": {"message": {"id": "1"}, "errors": None}}}
 REFUSED = {"errors": [{"message": "Cannot send hsm message to contact, not opted in."}]}
+REFUSED_STATUS = {"errors": [{"message": "Cannot send hsm message to contact, invalid BSP status."}]}
 REFUSED_INSIDE = {
 	"data": {"sendHsmMessage": {"message": None, "errors": [{"key": "x", "message": "Not opted in"}]}}
 }
@@ -52,7 +53,7 @@ class TestLoginCodeOptIn(Group2TestCase):
 		self.optin.assert_not_called()
 
 	def test_not_opted_in_is_opted_in_and_gets_the_same_code(self):
-		for refusal in (REFUSED, REFUSED_INSIDE):
+		for refusal in (REFUSED, REFUSED_STATUS, REFUSED_INSIDE):
 			with self.subTest(refusal=refusal):
 				self.send.reset_mock()
 				self.optin.reset_mock()
@@ -64,13 +65,16 @@ class TestLoginCodeOptIn(Group2TestCase):
 				self.assertEqual(first.args[2], second.args[2])
 
 	def test_opted_out_people_are_not_opted_in(self):
-		self.send.return_value = REFUSED
 		self.lookup.return_value = contact(optoutTime="2026-01-01T00:00:00Z")
-		result = self.ask()
-		self.assertFalse(result["success"])
-		self.assertIn("turned off WhatsApp messages", result["message"])
-		self.optin.assert_not_called()
-		self.assertEqual(self.send.call_count, 1)
+		for refusal in (REFUSED, REFUSED_STATUS):
+			with self.subTest(refusal=refusal):
+				self.send.reset_mock()
+				self.send.return_value = refusal
+				result = self.ask()
+				self.assertFalse(result["success"])
+				self.assertIn("turned off WhatsApp messages", result["message"])
+				self.optin.assert_not_called()
+				self.assertEqual(self.send.call_count, 1)
 
 	def test_failed_opt_in_does_not_send_again(self):
 		self.send.return_value = REFUSED
