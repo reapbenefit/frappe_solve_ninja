@@ -1,5 +1,6 @@
 import json
 from typing import Literal
+from uuid import uuid4
 
 import frappe
 import requests
@@ -514,10 +515,33 @@ def _cmp_will_publish(ai_response):
 	return bool(ai_response.get("create_action"))
 
 
+SETTINGS_DOCTYPE = "Solve Ninja Settings"
+
+
+def _setting(fieldname):
+	return bool(frappe.db.get_single_value(SETTINGS_DOCTYPE, fieldname))
+
+
+def _extraction_engine(submission):
+	"""CMP or Frappe, decided once when processing starts; retries keep the same engine."""
+	if submission.extraction_engine:
+		return submission.extraction_engine
+	# Submissions that CMP already started before this setting existed finish with CMP.
+	if (submission.last_completed_step or 0) > 0 or submission.event_id:
+		engine = "CMP"
+	else:
+		engine = "Frappe" if _setting("use_frappe_action_extraction") else "CMP"
+	_save(submission, extraction_engine=engine)
+	return engine
+
+
 def process_submission(submission_name):
 	submission = frappe.get_doc("Action Submission", submission_name)
 	if submission.status in ("Done", "Not an Action"):
 		return
+
+	if _extraction_engine(submission) == "Frappe":
+		return _process_submission_in_frappe(submission)
 
 	user = frappe.get_doc("User", submission.user)
 	username = user.username
@@ -641,6 +665,104 @@ def process_submission(submission_name):
 		_save(submission, status="Failed", error=frappe.get_traceback())
 		frappe.log_error(title=f"Single message action failed: {submission_name}", message=frappe.get_traceback())
 		resume_glific_for_submission(submission_name)
+		raise
+
+
+def _extract_in_frappe(submission, include_coach_reply=None):
+	"""CMP's classification and skills, run in Frappe on the user's message.
+
+	With "Include coach reply in extraction" on, the AI also sees CMP's coach reply (and the publish
+	override when the coach declines), exactly as CMP builds the conversation today.
+	"""
+	from solve_ninja.services.action_extraction.extraction import get_coach_reply, run_extraction
+
+	if include_coach_reply is None:
+		include_coach_reply = _setting("include_coach_reply_in_extraction")
+	chat_history = [{"role": "user", "content": submission.raw_text}]
+	result = {"engine": "Frappe", "coach_reply": None}
+	if include_coach_reply:
+		coach_reply = get_coach_reply(chat_history).model_dump()
+		result["coach_reply"] = coach_reply
+		chat_history.append({"role": "assistant", "content": json.dumps(coach_reply)})
+		if not _cmp_will_publish(coach_reply):
+			chat_history.append(
+				{
+					"role": "assistant",
+					"content": json.dumps({**PUBLISH_OVERRIDE_TURN, "language": coach_reply.get("language") or "english"}),
+				}
+			)
+	result.update(run_extraction(chat_history))
+	return result
+
+
+def _process_submission_in_frappe(submission):
+	"""Same outcome as the CMP path (Events + skills + hours + photo + summary), without calling CMP."""
+	from solve_ninja.services.action_extraction.actions import create_action_event
+	from solve_ninja.services.user.user_manager import queue_profile_summary
+
+	user = frappe.get_doc("User", submission.user)
+	_save(submission, status="Processing")
+
+	try:
+		if not submission.event_id:
+			# Linked before the action exists, so the Events hooks know it is a single-message action
+			# (see is_single_message_action_event).
+			submission.event_id = str(uuid4())
+			_save(submission, event_id=submission.event_id)
+		event_id = submission.event_id
+
+		# The AI output is saved before the action, so a retry never pays for the AI calls twice.
+		extraction = frappe.parse_json(submission.extraction) if submission.extraction else None
+		if not extraction:
+			extraction = _extract_in_frappe(submission)
+			coach_reply = extraction.get("coach_reply") or {}
+			_save(
+				submission,
+				extraction=json.dumps(extraction, ensure_ascii=False),
+				last_completed_step=3,
+				action_title=extraction["action_title"],
+				skills=json.dumps(
+					[
+						{"label": s.get("label") or s.get("name"), "response": s.get("response")}
+						for s in extraction.get("skills") or []
+					],
+					ensure_ascii=False,
+				),
+				suggested_followup=coach_reply.get("response"),
+				language=coach_reply.get("language"),
+				cmp_declined=0 if not coach_reply or _cmp_will_publish(coach_reply) else 1,
+			)
+
+		if not frappe.db.exists("Events", event_id):
+			create_action_event(
+				event_id,
+				user.email,
+				extraction,
+				extraction.get("skills") or [],
+				_hours_as_hours(submission.hours_value, submission.hours_unit),
+			)
+			frappe.db.commit()
+		_save(submission, last_completed_step=4)
+
+		if submission.photo_url:
+			_attach_photo(event_id, submission.photo_url)
+
+		# Frappe's own summary, right away; the hourly job is the backup.
+		try:
+			queue_profile_summary(submission.user)
+		except Exception:
+			frappe.log_error(
+				title=f"Profile summary could not be queued: {submission.name}", message=frappe.get_traceback()
+			)
+
+		_save(submission, last_completed_step=6, status="Done", error=None)
+		resume_glific_for_submission(submission.name)
+	except Exception:
+		# Undo a half-saved action (for example the Events row without all its skills).
+		frappe.db.rollback()
+		_save(submission, status="Failed", error=frappe.get_traceback())
+		frappe.log_error(title=f"Single message action failed: {submission.name}", message=frappe.get_traceback())
+		resume_glific_for_submission(submission.name)
 		raise
 
 

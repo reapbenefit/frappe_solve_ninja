@@ -19,6 +19,70 @@ def _incremental_profile_summary_allowlist() -> set:
     return {str(raw)}
 
 
+SUMMARY_STALE_AFTER = timedelta(hours=2)
+
+
+def summary_in_progress(status, started_at, now=None) -> bool:
+    """True if a summary for the user is queued or running and was started recently."""
+    if status not in ("Pending", "Processing") or not started_at:
+        return False
+    now = now or frappe.utils.now_datetime()
+    return frappe.utils.get_datetime(started_at) > now - SUMMARY_STALE_AFTER
+
+
+def ensure_user_metadata(user_name: str) -> str:
+    """Create the user's User Metadata if missing (the summary job skips users without one).
+
+    CMP used to create it when it wrote the first summary (solve_ninja.api.profile.update_user_summary).
+    """
+    if not frappe.db.exists("User Metadata", user_name):
+        metadata = frappe.get_doc({"doctype": "User Metadata", "user": user_name})
+        # Same profile fields as patches/create_user_metadata_for_existing_users.py copies.
+        user_doc = frappe.get_doc("User", user_name)
+        for field in ("profile_badges", "city", "state", "age", "org_id", "verified_by"):
+            value = user_doc.get(field)
+            if value is not None:
+                metadata.set(field, value)
+        metadata.insert(ignore_permissions=True)
+    return user_name
+
+
+def queue_profile_summary(user_name: str) -> bool:
+    """Queue Frappe's own profile summary for one user right after they record an action.
+
+    Returns False if a summary is already queued or running; the hourly scheduler picks up any
+    action that one missed.
+    """
+    user_metadata_name = ensure_user_metadata(user_name)
+    status, started_at = frappe.db.get_value(
+        "User Metadata", user_metadata_name, ["ai_summary_status", "ai_summary_processing_started_at"]
+    )
+    now = frappe.utils.now_datetime()
+    if summary_in_progress(status, started_at, now):
+        return False
+
+    allow = _incremental_profile_summary_allowlist()
+    force = user_name not in allow if allow else True
+    frappe.db.set_value(
+        "User Metadata",
+        user_metadata_name,
+        {"ai_summary_status": "Pending", "ai_summary_processing_started_at": now},
+    )
+    frappe.enqueue(
+        "solve_ninja.services.user.user_manager.generate_summary_for_user_",
+        queue="long",
+        timeout=600,
+        job_id=f"profile_summary::{user_name}",
+        deduplicate=True,
+        enqueue_after_commit=True,
+        user_name=user_name,
+        user_email=frappe.db.get_value("User", user_name, "email"),
+        user_metadata_name=user_metadata_name,
+        force=force,
+    )
+    return True
+
+
 class UserManager:
 
     @staticmethod
@@ -59,14 +123,10 @@ class UserManager:
 
             now = frappe.utils.now_datetime()
 
-            if status == "Pending":
-                continue
-
-            if (
-                status == "Processing"
-                and ai_summary_processing_started_at
-                and ai_summary_processing_started_at > now - timedelta(hours=2)
-            ):
+            # A queued or running summary is skipped, but only for SUMMARY_STALE_AFTER: a job that was
+            # lost (worker restart, queue failure) must not block the user forever. Pending used to
+            # be skipped with no time limit.
+            if summary_in_progress(status, ai_summary_processing_started_at, now):
                 continue
 
             if ai_summary_last_updated and latest_event_creation <= ai_summary_last_updated:
@@ -80,7 +140,9 @@ class UserManager:
                 "User Metadata",
                 user_metadata_name,
                 {
-                    "ai_summary_status": "Pending"
+                    "ai_summary_status": "Pending",
+                    # When it was queued, so a lost Pending job can be retried later.
+                    "ai_summary_processing_started_at": now,
                 }
             )
 
