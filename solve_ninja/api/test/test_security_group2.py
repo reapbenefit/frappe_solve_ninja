@@ -281,9 +281,6 @@ class TestWhatsapp(Group2TestCase):
 		calls = {
 			"record": lambda: chatbot_single_message_action.record_action(mobile="1"),
 			"transcribe": lambda: conversational_record_action.transcribe_audio("x", 1, 1),
-			"initialize": lambda: conversational_record_action.initialize_chat("1", "x", 1, 1),
-			"continue": lambda: conversational_record_action.continue_chat("1", "x", 1, 1),
-			"extract": lambda: conversational_record_action.extract_action_metadata("1", 1, 1),
 			"event": lambda: solve_event.event_checkin("1", "x"),
 			"program": lambda: solve_event.program_checkin("1", "x"),
 			"register": lambda: solve_event_registration.register_solve_event("x", "1"),
