@@ -9,8 +9,13 @@ from solve_ninja.utils import (
 	find_user_by_mobile,
 	is_administrator_account,
 	parse_request_data,
+	safe_get,
 	validate_and_normalize_mobile,
 )
+
+
+class WhatsappOptedOutError(Exception):
+	"""The person told us to stop WhatsApp messages, so we must not opt them in again."""
 
 
 @frappe.whitelist()
@@ -155,6 +160,11 @@ def send_otp(mobile):
 		return {
 			"success": False,
 			"message": "Too many codes requested. Please try again in 15 minutes."
+		}
+	except WhatsappOptedOutError:
+		return {
+			"success": False,
+			"message": "You have turned off WhatsApp messages from Solve Ninja. Please message Solve Ninja on WhatsApp to turn them on, then try again."
 		}
 	except Exception as e:
 		frappe.log_error(f"Error sending OTP", e)
@@ -308,6 +318,30 @@ def verify_otp_login(mobile, otp, redirect_to=None):
 		}
 
 
+def _is_not_opted_in(response):
+	"""True when Glific refused a message because the contact has not opted in."""
+	errors = (safe_get(response, "errors") or []) + (safe_get(response, "data", "sendHsmMessage", "errors") or [])
+	return any("not opted in" in str(error.get("message")).lower() for error in errors)
+
+
+def _opt_in_existing_contact(glific_settings, mobile, name):
+	"""
+	Opt in a contact that Glific already has, for example from an import.
+	Returns the contact id, or None if it did not work. Never overrides a person's own opt-out.
+	"""
+	phone = validate_and_normalize_mobile(mobile)
+	contact = safe_get(glific_settings.get_contact_by_phone(phone), "data", "contactByPhone", "contact")
+	if not contact:
+		return None
+	if contact.get("optoutTime"):
+		raise WhatsappOptedOutError
+
+	response = glific_settings.optin_contact(phone, contact.get("name") or name)
+	if safe_get(response, "data", "optinContact", "errors"):
+		return None
+	return safe_get(response, "data", "optinContact", "contact", "id")
+
+
 def send_hsm_otp(mobile, otp):
 	"""
 	Send OTP via WhatsApp using Glific HSM template
@@ -380,7 +414,16 @@ def send_hsm_otp(mobile, otp):
 
 	# Send HSM message using the existing method
 	response = glific_settings.send_hsm_message(contact_id, solve_ninja_settings.login_otp_template_id, parameters)
-	
+
+	# Already in Glific but never opted in: opt in and send once more
+	if _is_not_opted_in(response):
+		full_name = frappe.db.get_value("User", user.name, "full_name") or "Solve Ninja"
+		opted_in_id = _opt_in_existing_contact(glific_settings, mobile, full_name)
+		if opted_in_id:
+			response = glific_settings.send_hsm_message(
+				opted_in_id, solve_ninja_settings.login_otp_template_id, parameters
+			)
+
 	# Check if message was sent successfully
 	if response and response.get("data") and response["data"].get("sendHsmMessage"):
 		message_data = response["data"]["sendHsmMessage"]
