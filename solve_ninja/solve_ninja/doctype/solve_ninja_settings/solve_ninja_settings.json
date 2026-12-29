@@ -33,7 +33,9 @@
   "require_consent_before_actions",
   "action_recording_section",
   "use_frappe_action_extraction",
-  "include_coach_reply_in_extraction"
+  "include_coach_reply_in_extraction",
+  "profiles_section",
+  "use_frappe_profiles"
  ],
  "fields": [
   {
@@ -179,12 +181,24 @@
    "fieldname": "include_coach_reply_in_extraction",
    "fieldtype": "Check",
    "label": "Include coach reply in extraction"
+  },
+  {
+   "fieldname": "profiles_section",
+   "fieldtype": "Section Break",
+   "label": "Profiles"
+  },
+  {
+   "default": "0",
+   "description": "Build profile pages from Frappe's own data, without calling CMP. Untick to go back to CMP.",
+   "fieldname": "use_frappe_profiles",
+   "fieldtype": "Check",
+   "label": "Use Frappe for profiles"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Solve Ninja",
  "name": "Solve Ninja Settings",

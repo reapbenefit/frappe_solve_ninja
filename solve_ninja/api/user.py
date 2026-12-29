@@ -13,6 +13,8 @@ from solve_ninja.utils import find_user_by_mobile
 import requests
 from solve_ninja.utils import parse_request_data
 from solve_ninja.services.glific_manager import GlificManager
+from solve_ninja.services.user.user_manager import queue_profile_summary
+from solve_ninja.api.single_message_action import _setting
 from solve_ninja.access import EMAIL, limit_visitors, public_name, require_act_for, require_own_mobile, save_review
 
 @frappe.whitelist()
@@ -31,9 +33,14 @@ def update_user_summary(mobile=None, username=None):
 			frappe.throw(f"User not found with username {username}")
 			
 	#call an API endpoint to update the user summary
-	require_act_for(frappe.db.get_value("User", {"username": username}))
+	user = frappe.db.get_value("User", {"username": username})
+	require_act_for(user)
 
 	try:
+		if _setting("use_frappe_profiles"):
+			# Runs in the background. False means one is already on its way.
+			queue_profile_summary(user)
+			return custom_response("User summary update started", None, 200, False)
 		response = requests.post(
 		f"{frappe.conf.get('cmp_backend_base_url')}/ai/profile_summary/{username}",
 			headers={"Content-Type": "application/json"}

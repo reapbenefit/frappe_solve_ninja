@@ -25,6 +25,9 @@ class TestPortfolio(Group2TestCase):
 		self.user, self.username = self.me, self.me.username
 		frappe.cache.delete_value(f"cmp_portfolio:{self.username}")
 		self.addCleanup(frappe.cache.delete_value, f"cmp_portfolio:{self.username}")
+		setting = patch.object(portfolio, "_setting", return_value=False)  # CMP builds the profile
+		setting.start()
+		self.addCleanup(setting.stop)
 
 	def get(self, user="Guest", username=None):
 		frappe.set_user(user)
