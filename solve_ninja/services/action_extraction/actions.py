@@ -58,4 +58,13 @@ def create_action_event(event_id, user_email, metadata, skills, hours_invested):
 			energy_log.flags.ignore_permissions = True
 			energy_log.insert()
 
+	# As in create_events: after every badge is inserted, sent once the caller commits, and a queue
+	# failure never stops the action from being saved.
+	try:
+		from solve_ninja.services.badge_lines import queue_badge_lines
+
+		queue_badge_lines(doc.name)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), f"Badge lines queue failed for {doc.name}")
+
 	return doc

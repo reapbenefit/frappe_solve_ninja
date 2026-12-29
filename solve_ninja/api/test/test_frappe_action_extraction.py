@@ -4,6 +4,7 @@ import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -11,6 +12,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from solve_ninja.api import single_message_action as sma
 from solve_ninja.services.action_extraction import extraction
+from solve_ninja.services.action_extraction.actions import create_action_event
 from solve_ninja.services.action_extraction.cmp_lists import (
 	ActionCategory,
 	ActionSubCategory,
@@ -285,6 +287,37 @@ class TestFrappePath(FrappeExtractionTestCase):
 			run = self.process(doc)
 		get_coach.assert_not_called()
 		self.assertEqual(run.call_args.args[0], [{"role": "user", "content": doc.raw_text}])
+
+
+class TestBadgeLines(FrappeExtractionTestCase):
+	"""Actions saved by Frappe get their badge lines at once, like the ones CMP sends to create_events."""
+
+	QUEUE = "solve_ninja.services.badge_lines.queue_badge_lines"
+
+	def save_action(self):
+		event_id = str(uuid4())
+		# Linked first, as in process_submission, so no badge message is sent on WhatsApp.
+		self.submission(event_id=event_id)
+		result = self.extraction_result()
+		create_action_event(event_id, self.user, result, result["skills"], 1.5)
+		return event_id
+
+	def badges(self, event_id):
+		return frappe.get_all(
+			"Energy Point Log", {"reference_doctype": "Events", "reference_name": event_id}, pluck="badge"
+		)
+
+	def test_queued_once_after_the_badges_are_saved(self):
+		saved = []
+		with patch(self.QUEUE, side_effect=lambda event_id: saved.append((event_id, self.badges(event_id)))):
+			event_id = self.save_action()
+		self.assertEqual(saved, [(event_id, [self.skill_label] if self.skill_label else [])])
+
+	def test_queue_failure_does_not_stop_the_action(self):
+		with patch(self.QUEUE, side_effect=RuntimeError("queue down")), patch("frappe.log_error") as log_error:
+			event_id = self.save_action()
+		self.assertTrue(frappe.db.exists("Events", event_id))
+		log_error.assert_called_once()
 
 
 class TestQueueProfileSummary(FrappeExtractionTestCase):
