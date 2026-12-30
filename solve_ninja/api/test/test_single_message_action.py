@@ -200,3 +200,22 @@ class TestRecordAction(SingleMessageActionTestCase):
 						hours_value=hours_value,
 						hours_unit=hours_unit,
 					)
+
+
+class TestRetrySubmission(SingleMessageActionTestCase):
+	def test_system_manager_retry_keeps_the_session_user(self):
+		name = insert_submission(self.users[0], "Retry a failed drain clean", status="Failed")
+		frappe.set_user("Administrator")
+		with patch(f"{MODULE}._enqueue_processing", return_value=True) as enqueue:
+			result = sma.retry_submission(name)
+
+		self.assertTrue(result["queued"])
+		self.assertEqual(frappe.session.user, "Administrator")
+		enqueue.assert_called_once_with(name)
+
+	def test_guest_cannot_retry_a_submission(self):
+		name = insert_submission(self.users[0], "Guest retry must fail", status="Failed")
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			sma.retry_submission(name)
+		self.assertEqual(frappe.session.user, "Guest")

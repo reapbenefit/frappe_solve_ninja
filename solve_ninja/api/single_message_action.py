@@ -448,11 +448,32 @@ def _ensure_local_photo(submission):
 	submission.photo_url = file_doc.file_url
 
 
+def _act_as_submission_user(submission):
+	"""Glific jobs start as Guest. Write the action as the ninja already stored on the submission.
+
+	Samaaja Events.before_insert rejects a Guest insert when that email already has an account.
+	The inbound Glific request stays Guest; only the trusted background job may switch, and
+	only to a real enabled user. Administrator is never used as the job identity.
+	"""
+	if frappe.session.user != "Guest":
+		return
+	user = (submission.user or "").strip()
+	if not user or user in ("Guest", "Administrator"):
+		return
+	if not frappe.db.exists("User", user):
+		return
+	if not frappe.db.get_value("User", user, "enabled"):
+		return
+	frappe.set_user(user)
+
+
 def assess_and_process_submission(submission_name):
 	"""Background entry for Glific: resolve photo, assess text, then process_submission."""
 	submission = frappe.get_doc("Action Submission", submission_name)
 	if submission.status in ("Done", "Not an Action"):
 		return
+
+	_act_as_submission_user(submission)
 
 	try:
 		_ensure_local_photo(submission)
@@ -539,6 +560,8 @@ def process_submission(submission_name):
 	submission = frappe.get_doc("Action Submission", submission_name)
 	if submission.status in ("Done", "Not an Action"):
 		return
+
+	_act_as_submission_user(submission)
 
 	if _extraction_engine(submission) == "Frappe":
 		return _process_submission_in_frappe(submission)

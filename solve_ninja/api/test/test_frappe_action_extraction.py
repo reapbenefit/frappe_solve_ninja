@@ -135,6 +135,7 @@ class FrappeExtractionTestCase(IntegrationTestCase):
 	def tearDown(self):
 		for p in self.patches:
 			p.stop()
+		frappe.set_user("Administrator")
 		frappe.db.rollback(save_point=self.SAVEPOINT)
 
 	def set_switches(self, use_frappe, coach=False):
@@ -287,6 +288,86 @@ class TestFrappePath(FrappeExtractionTestCase):
 			run = self.process(doc)
 		get_coach.assert_not_called()
 		self.assertEqual(run.call_args.args[0], [{"role": "user", "content": doc.raw_text}])
+
+	def test_guest_job_creates_the_action_for_an_existing_user(self):
+		"""Glific jobs run as Guest. Frappe extraction must still save the Events row."""
+		doc = self.submission()
+		frappe.set_user("Guest")
+		self.process(doc)
+
+		self.assertEqual(doc.status, "Done")
+		self.assertTrue(frappe.db.exists("Events", doc.event_id))
+		event = frappe.get_doc("Events", doc.event_id)
+		self.assertEqual(event.user, frappe.db.get_value("User", self.user, "email"))
+		self.assertEqual(frappe.session.user, self.user)
+
+	def test_logged_in_web_job_keeps_the_session_user(self):
+		doc = self.submission()
+		frappe.set_user(self.user)
+		self.process(doc)
+
+		self.assertEqual(doc.status, "Done")
+		self.assertTrue(frappe.db.exists("Events", doc.event_id))
+		self.assertEqual(frappe.session.user, self.user)
+
+	def test_system_manager_retry_keeps_the_session_user(self):
+		doc = self.submission(status="Failed", extraction_engine="Frappe")
+		self.set_switches(True)
+		frappe.set_user("Administrator")
+
+		result = sma.retry_submission(doc.name)
+
+		self.assertTrue(result["queued"])
+		self.assertEqual(frappe.session.user, "Administrator")
+		self.enqueue.assert_called()
+
+		with patch(f"{EXTRACTION}.run_extraction", return_value=self.extraction_result()):
+			sma.process_submission(doc.name)
+		doc.reload()
+
+		self.assertEqual(doc.status, "Done")
+		self.assertTrue(frappe.db.exists("Events", doc.event_id))
+		self.assertEqual(frappe.session.user, "Administrator")
+
+
+class TestGlificGuestJob(FrappeExtractionTestCase):
+	def setUp(self):
+		super().setUp()
+		summary = patch("solve_ninja.services.user.user_manager.queue_profile_summary")
+		self.queue_summary = summary.start()
+		self.patches.append(summary)
+
+	def test_assess_and_process_creates_the_action_as_guest(self):
+		doc = self.submission(
+			glific_contact_id="90123",
+			glific_flow_id="456",
+			action_completeness="Incomplete",
+			missing_details="[]",
+		)
+		self.set_switches(True)
+		frappe.set_user("Guest")
+		assessment = sma.Assessment(
+			reasoning="test",
+			is_action=True,
+			has_what=True,
+			has_impact=False,
+			has_how=True,
+			has_with_whom=True,
+			missing_details=["impact"],
+		)
+
+		with (
+			patch(f"{MODULE}.assess_message", return_value=assessment),
+			patch(f"{EXTRACTION}.run_extraction", return_value=self.extraction_result()),
+		):
+			sma.assess_and_process_submission(doc.name)
+		doc.reload()
+
+		self.assertEqual(doc.status, "Done")
+		self.assertTrue(frappe.db.exists("Events", doc.event_id))
+		event = frappe.get_doc("Events", doc.event_id)
+		self.assertEqual(event.user, frappe.db.get_value("User", self.user, "email"))
+		self.assertEqual(frappe.session.user, self.user)
 
 
 class TestBadgeLines(FrappeExtractionTestCase):

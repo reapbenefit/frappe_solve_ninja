@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -380,3 +381,53 @@ class TestChatbotRecordAction(SingleMessageActionTestCase):
 		self.assertEqual(attached.attached_to_doctype, "Events")
 		self.assertEqual(attached.attached_to_name, event.name)
 		self.assertEqual(attached.attached_to_field, "attachment1")
+
+	def _guest_request(self, headers=None):
+		frappe.local.form_dict = frappe._dict()
+		request = SimpleNamespace(
+			data=b"{}",
+			method="POST",
+			files={},
+			headers=headers or {},
+			args={},
+			form={},
+			host="",
+		)
+		return patch.object(frappe.local, "request", request, create=True)
+
+	def test_guest_record_action_requires_whatsapp_secret_and_stays_guest(self):
+		email = frappe.db.get_value("User", self.users[0], "email")
+		mobile = frappe.db.get_value("User", self.users[0], "mobile_no")
+		text = f"Guest-http {frappe.generate_hash(length=6)} cleaned a drain near school"
+		assess = patch(f"{SMA_MODULE}.assess_message")
+		enqueue = patch(f"{SMA_MODULE}._enqueue_assess_and_process")
+
+		frappe.set_user("Guest")
+		with (
+			patch.dict(frappe.local.conf, {"whatsapp_secret": "right"}),
+			assess,
+			enqueue as enqueue_mock,
+		):
+			with self._guest_request():
+				with self.assertRaises(frappe.PermissionError):
+					chatbot_sma.record_action(mobile=self.mobile, text=text, hours_value=1)
+			enqueue_mock.assert_not_called()
+
+			with self._guest_request(headers={"X-Whatsapp-Secret": "wrong"}):
+				with self.assertRaises(frappe.PermissionError):
+					chatbot_sma.record_action(mobile=self.mobile, text=text, hours_value=1)
+			enqueue_mock.assert_not_called()
+
+			with self._guest_request(headers={"X-Whatsapp-Secret": "right"}):
+				result = chatbot_sma.record_action(mobile=self.mobile, text=text, hours_value=1)
+
+		self.assertTrue(result["recorded"])
+		self.assertTrue(result["accepted"])
+		self.assertEqual(frappe.session.user, "Guest")
+		payload = frappe.as_json(result)
+		self.assertNotIn(email, payload)
+		self.assertNotIn(mobile, payload)
+		self.assertNotIn("email", result)
+		self.assertNotIn("mobile", result)
+		self.assertNotIn("mobile_no", result)
+		enqueue_mock.assert_called_once()
