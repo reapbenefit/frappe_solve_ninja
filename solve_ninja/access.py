@@ -50,8 +50,8 @@ def require_act_for(user):
 
 
 def require_own_mobile():
-	"""Allow a request about a mobile number only from its owner or a service."""
-	if is_service():
+	"""Allow a request about a mobile number only from its owner, a service, or WhatsApp with the secret."""
+	if is_trusted_caller():
 		return
 	mobiles = [frappe.form_dict.get("mobile")]
 	try:

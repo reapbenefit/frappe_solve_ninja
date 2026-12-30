@@ -204,7 +204,11 @@ scheduler_events = {
 # }
 #
 override_whitelisted_methods = {
-    "frappe.handler.upload_file": "solve_ninja.overrides.handle.upload_file"
+    "frappe.handler.upload_file": "solve_ninja.overrides.handle.upload_file",
+    # Old Server Script addresses, still used by the WhatsApp flows and uptime checks
+    "get_events_list": "solve_ninja.api.v1.solve_event.get_events_list",
+    "get_ninja_stats": "solve_ninja.api.user.get_ninja_stats",
+    "health": "solve_ninja.api.common.health",
 }
 
 

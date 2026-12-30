@@ -205,7 +205,7 @@ def user_interested_in(user):
 	return [d['category'] for d in user_event_details_category]
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)  # WhatsApp sends the secret instead of logging in
 def get_contributions():
 	"""
 	Public endpoint to fetch the number of events associated with a user based on their mobile number.
@@ -261,7 +261,7 @@ def get_contributions():
 
 	return custom_response(message, data, status_code, error)
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)  # WhatsApp sends the secret instead of logging in
 def get_ninja_profile():
 	"""
 	Public API to get ninja profile details based on mobile number.
@@ -315,6 +315,59 @@ def get_ninja_profile():
 		data = {}
 
 	return custom_response(message, data, status_code, error)
+
+@frappe.whitelist(allow_guest=True)  # WhatsApp sends the secret instead of logging in
+def get_ninja_stats(mobile=None):
+	"""
+	A member's numbers as a ready WhatsApp message.
+
+	Migrated from the Server Script get_ninja_stats. The old address /api/method/get_ninja_stats
+	still works (see override_whitelisted_methods) and the reply has the same shape.
+	"""
+	require_own_mobile()
+	empty = {
+		"success": False,
+		"ninja_name": "",
+		"contributions": 0,
+		"hours_invested": 0.0,
+		"rank": 0,
+		"last_active_date_bot": "N/A",
+		"last_action_date": "N/A",
+	}
+	mobile = str(mobile or "").strip()
+	if not mobile:
+		return {**empty, "reply_text": "Oops! We couldn't read your phone number. Please try again."}
+
+	user = find_user_by_mobile(mobile)[0]
+	ninja = user and frappe.db.get_value(
+		"Ninja Profile",
+		user,
+		["ninja_name", "contributions", "hours_invested", "rank", "last_active_date_bot", "last_action_date"],
+		as_dict=True,
+	)
+	if not ninja:
+		return {
+			**empty,
+			"reply_text": "Oops! We couldn't find a Ninja Profile linked to this phone number. Let's get you registered!",
+		}
+
+	stats = {
+		"ninja_name": ninja.ninja_name or "Ninja",
+		"contributions": ninja.contributions or 0,
+		"hours_invested": ninja.hours_invested or 0.0,
+		"rank": ninja.rank or 0,
+		"last_active_date_bot": str(ninja.last_active_date_bot or "No activity yet"),
+		"last_action_date": str(ninja.last_action_date or "No action yet"),
+	}
+	reply_text = (
+		f"Hello {stats['ninja_name']}! 🥷 Here are your stats:\n\n"
+		f"🏆 Rank: {stats['rank']}\n"
+		f"🎯 Contributions: {stats['contributions']}\n"
+		f"⏱️ Hours Invested: {stats['hours_invested']}\n"
+		f"📅 Last Action: {stats['last_action_date']}"
+	)
+	return {"success": True, "reply_text": reply_text, **stats}
+
 
 @frappe.whitelist(allow_guest=True)
 def logout(username=None):

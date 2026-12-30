@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.utils import file_manager
 
-from solve_ninja.api import audio_transcribe, auth, common, conversational_record_action
+from solve_ninja.api import audio_transcribe, common, conversational_record_action
 from solve_ninja.api import user as user_api
 from solve_ninja.overrides import handle
 from solve_ninja.safe_files import MEDIA, recording_path, safe_filename
@@ -193,7 +193,7 @@ class TestAccounts(SecurityTestCase):
 	def test_member_and_guest_are_refused(self):
 		for name in (self.member().name, "Guest"):
 			frappe.set_user(name)
-			for function in (user_api.new, auth.generate_login_url, common.reset_password):
+			for function in (user_api.new, common.reset_password):
 				function = inspect.unwrap(function)  # skip the rate limiter
 				with self.subTest(user=name == "Guest", function=function.__name__):
 					with self.request(mobile="9999999999", mobile_no="9999999999", email="x@example.com"):
@@ -223,15 +223,6 @@ class TestAccounts(SecurityTestCase):
 	def test_admin_accounts_cannot_be_taken_over(self):
 		admin = self.member(admin=True)
 		frappe.set_user("Administrator")
-		login = inspect.unwrap(auth.generate_login_url)
-		manager = MagicMock()
-		with patch.object(frappe.local, "login_manager", manager, create=True):
-			with self.request(mobile=admin.mobile_no), patch.object(
-				auth, "parse_request_data", return_value={"mobile": admin.mobile_no}
-			), patch.object(auth, "find_user_by_mobile", return_value=(admin.name, admin.mobile_no, "x")):
-				login()
-		manager.login_as.assert_not_called()
-
 		with self.request(mobile=admin.mobile_no, password="x"), patch(
 			"frappe.core.doctype.user.user.User.save"
 		) as save:

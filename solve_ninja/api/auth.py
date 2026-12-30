@@ -1,14 +1,11 @@
 import frappe
 import hmac
 import secrets
-from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime, add_to_date
 from samaaja.api.common import custom_response
 from solve_ninja.access import caller_address, is_trusted_link, limit_calls
 from solve_ninja.utils import (
 	find_user_by_mobile,
-	is_administrator_account,
-	parse_request_data,
 	safe_get,
 	validate_and_normalize_mobile,
 )
@@ -16,56 +13,6 @@ from solve_ninja.utils import (
 
 class WhatsappOptedOutError(Exception):
 	"""The person told us to stop WhatsApp messages, so we must not opt them in again."""
-
-
-@frappe.whitelist()
-@rate_limit(limit=5, seconds=60 * 60)
-def generate_login_url():
-	"""
-	Generate a one-click login URL for a user identified by mobile number.
-	Caller must be a System Manager. Expects JSON/form with "mobile" field.
-	Returns a URL with sid that logs in the target user when opened.
-	"""
-	frappe.only_for("System Manager")
-
-	message = "Login URL generated successfully"
-	data = ""
-	status_code = 200
-	error = False
-
-	try:
-		request_data = parse_request_data()
-		mobile = request_data.get("mobile") or ""
-		mobile = "".join(filter(str.isdigit, str(mobile)))
-		if not mobile or len(mobile) not in [10, 12]:
-			return custom_response("Please enter a valid 10 or 12-digit mobile number", "", 400, True)
-
-		user_name, actual_mobile, username = find_user_by_mobile(mobile)
-		if not user_name:
-			return custom_response("No user found with this mobile number", "", 404, True)
-
-		enabled = frappe.get_cached_value("User", user_name, "enabled")
-		if not enabled:
-			return custom_response("User account is disabled", "", 403, True)
-
-		if is_administrator_account(user_name):
-			return custom_response("Not allowed for administrator accounts", "", 403, True)
-
-		original_user = frappe.session.user
-		frappe.local.login_manager.login_as(user_name)
-		sid = frappe.session.sid
-		url = frappe.utils.get_url(f"?sid={sid}")
-		if frappe.utils.cint(request_data.get("chatpop")):
-			url = f"{url}&chatpop=true"
-		frappe.local.login_manager.login_as(original_user)
-
-		data = {"url": url, "user": user_name}
-		return custom_response(message, data, status_code, error)
-	except ValueError as e:
-		return custom_response(str(e), "", 400, True)
-	except Exception as e:
-		frappe.log_error(f"Error generating login URL: {str(e)}", "Generate Login URL Error")
-		return custom_response("Failed to generate login URL. Please try again.", "", 500, True)
 
 
 @frappe.whitelist(allow_guest=True)

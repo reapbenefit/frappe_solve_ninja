@@ -10,7 +10,7 @@ from solve_ninja.utils import (
 	update_ninja_profile_unique_id,
 	log_integration_request,
 )
-from solve_ninja.access import require_whatsapp
+from solve_ninja.access import is_trusted_caller, require_whatsapp
 from frappe.permissions import get_role_permissions
 
 
@@ -949,6 +949,32 @@ def create_program_participation(user, program):
 	except Exception as e:
 		frappe.log_error(f"Error creating program participation: {str(e)}", "Program Participation Creation Error")
 		frappe.throw(f"Failed to create program participation: {str(e)}")
+
+
+@frappe.whitelist(allow_guest=True)
+def get_events_list():
+	"""
+	The next 10 events as flat fields (t1, id1, ...), the way the WhatsApp flows read them.
+
+	Migrated from the Server Script get_interactive_events. The old address /api/method/get_events_list
+	still works (see override_whitelisted_methods). Group links are only for WhatsApp with the secret.
+	"""
+	events = frappe.get_all(
+		"Solve Event",
+		filters=[["start_date_time", ">", frappe.utils.today()], ["type", "!=", "Custom Event"]],
+		fields=["name", "title", "wa_group_link", "venue_details", "description"],
+		order_by="start_date_time asc",
+		limit=10,
+	)
+	show_links = is_trusted_caller()
+	data = {"count": len(events)}
+	for index, event in enumerate(events, start=1):
+		data[f"t{index}"] = event.title
+		data[f"id{index}"] = event.name
+		data[f"link{index}"] = (event.wa_group_link or "") if show_links else ""
+		data[f"venue{index}"] = event.venue_details or ""
+		data[f"desc{index}"] = event.description or ""
+	frappe.response.update({"status": "success", "message": "Events fetched successfully", "data": data})
 
 
 # ---------------------------------------------------------------------------

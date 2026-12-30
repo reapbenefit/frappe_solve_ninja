@@ -15,6 +15,15 @@ class MentorshipRequest(Document):
 		# self.send_feedback_to_mentor()
 		# self.send_feedback_to_mentee()
 
+	def before_save(self):
+		self.set_public_view_token()
+
+	def set_public_view_token(self):
+		"""The mentor opens the request with a secret link, which works only while a mentor is assigned."""
+		self.public_view_enabled = 1 if self.assigned_mentor else 0
+		if self.assigned_mentor and not self.public_view_token:
+			self.public_view_token = frappe.generate_hash(length=24)
+
 	def update_mentee_details(self):
 		"""
 		Update the mentee details based on the mentee user.

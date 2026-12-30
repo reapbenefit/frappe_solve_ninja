@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 
-from solve_ninja import access
+from solve_ninja import access, hooks
 from solve_ninja.api import auth, chatbot_single_message_action, common, conversational_record_action, events
 from solve_ninja.api import leaderboard, profile, solve_event_registration
 from solve_ninja.api import user as user_api
@@ -121,6 +121,106 @@ class TestPersonalData(Group2TestCase):
 		with self.request(mobile=self.me.mobile_no):
 			frappe.form_dict.mobile = self.me.mobile_no
 			self.assertLess(common.get_action_count().status_code, 400)
+
+	def test_whatsapp_uses_the_secret_for_lookups_by_mobile(self):
+		calls = (
+			common.fetch_profile,
+			common.get_action_count,
+			common.update_user,
+			user_api.get_contributions,
+			user_api.get_ninja_profile,
+		)
+		number = self.other.mobile_no
+		frappe.set_user("Guest")
+
+		def ask(call, configured, headers):
+			with patch.dict(frappe.local.conf, {"whatsapp_secret": configured}):
+				with self.request(mobile=number, headers=headers):
+					frappe.form_dict.update(mobile=number, gender=None)
+					return call()
+
+		for call in calls:
+			self.assertIn(call, frappe.guest_methods)
+			for configured, headers in (
+				("right", {}),
+				("right", {"X-Whatsapp-Secret": "wrong"}),
+				("right", {"X-Whatsapp-Secret": ""}),
+				("", {"X-Whatsapp-Secret": ""}),
+				(None, {"X-Whatsapp-Secret": "None"}),
+			):
+				with self.subTest(call=call.__name__, configured=configured, headers=headers):
+					with self.assertRaises(frappe.PermissionError):
+						ask(call, configured, headers)
+			with self.subTest(call=call.__name__, secret="right"):
+				self.assertLess(ask(call, "right", {"X-Whatsapp-Secret": "right"}).status_code, 400)
+
+	def test_stats_by_mobile(self):
+		number = self.other.mobile_no
+		script = lambda **data: user_api.get_ninja_stats(**data)  # noqa: E731
+		for user in ("Guest", self.me.name):
+			frappe.set_user(user)
+			with patch.dict(frappe.local.conf, {"whatsapp_secret": "right"}):
+				with self.subTest(user=user), self.request(mobile=number, headers={"X-Whatsapp-Secret": "wrong"}):
+					self.assertRaises(frappe.PermissionError, script, mobile=number)
+		frappe.set_user("Guest")
+		with patch.dict(frappe.local.conf, {"whatsapp_secret": "right"}):
+			with self.request(mobile=number, headers={"X-Whatsapp-Secret": "right"}):
+				stats = script(mobile=number)
+				self.assertTrue(stats["success"])
+				self.assertIn(f"Rank: {stats['rank']}", stats["reply_text"])
+				self.assertFalse(script(mobile="6000000000")["success"])
+				self.assertFalse(script()["success"])
+
+	def test_full_profile_is_complete_for_whatsapp_with_the_secret(self):
+		frappe.set_user("Guest")
+		for sent, complete in (("wrong", False), ("right", True)):
+			with patch.dict(frappe.local.conf, {"whatsapp_secret": "right"}):
+				with self.request(mobile=self.other.mobile_no, headers={"X-Whatsapp-Secret": sent}):
+					data = body(common.fetch_full_profile())["data"]
+			with self.subTest(sent=sent):
+				self.assertEqual(bool(data.get("full_name")), complete)
+
+	def test_event_list_shows_group_links_only_with_the_secret(self):
+		event = frappe._dict(name="E1", title="T", wa_group_link="https://chat.example/x", venue_details="V", description=None)
+		frappe.set_user("Guest")
+		for sent, link in (("wrong", ""), ("right", event.wa_group_link)):
+			with (
+				self.subTest(sent=sent),
+				patch.dict(frappe.local.conf, {"whatsapp_secret": "right"}),
+				patch.object(frappe, "get_all", return_value=[event]),
+				self.request(headers={"X-Whatsapp-Secret": sent}),
+			):
+				solve_event.get_events_list()
+				data = frappe.response["data"]
+				self.assertEqual((data["count"], data["t1"], data["id1"], data["link1"], data["desc1"]), (1, "T", "E1", link, ""))
+
+	def test_old_server_script_addresses_lead_to_the_code(self):
+		for old, function in (("get_events_list", solve_event.get_events_list), ("get_ninja_stats", user_api.get_ninja_stats), ("health", common.health)):
+			with self.subTest(address=old):
+				path = hooks.override_whitelisted_methods[old]
+				self.assertIs(frappe.get_attr(path), function)
+				self.assertIn(function, frappe.guest_methods)
+
+	def test_health(self):
+		common.health()
+		self.assertEqual((frappe.response.http_status_code, frappe.response.success), (200, True))
+
+	def test_mentor_link_works_only_while_a_mentor_is_assigned(self):
+		request = frappe.new_doc("Mentorship Request")
+		request.set_public_view_token()
+		self.assertEqual((request.public_view_enabled, request.public_view_token), (0, None))
+		request.assigned_mentor = self.me.name
+		request.set_public_view_token()
+		token = request.public_view_token
+		self.assertEqual((request.public_view_enabled, len(token)), (1, 24))
+		request.set_public_view_token()
+		self.assertEqual(request.public_view_token, token)
+		request.assigned_mentor = None
+		request.set_public_view_token()
+		self.assertEqual(request.public_view_enabled, 0)
+
+	def test_login_links_are_gone(self):
+		self.assertFalse(hasattr(auth, "generate_login_url"))
 
 	def test_profile_page_hides_private_fields_from_others(self):
 		frappe.set_user(self.me.name)

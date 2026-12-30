@@ -17,7 +17,7 @@ from solve_ninja.utils import find_user_by_mobile, is_administrator_account, log
 from solve_ninja.access import (
     caller_address,
     hide_contact_names,
-    is_service,
+    is_trusted_caller,
     limit_calls,
     limit_visitors,
     may_act_for,
@@ -396,7 +396,7 @@ def _generate_username(first_name, last_name=None):
     return stub.username
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)  # WhatsApp sends the secret instead of logging in
 def update_user():
     """
     Public endpoint to update user profile information using mobile number.
@@ -620,7 +620,7 @@ def validate_and_normalize_mobile(mobile):
     return mobile
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)  # WhatsApp sends the secret instead of logging in
 def fetch_profile():
     require_own_mobile()
     logger.info('STARTS - fetch profile ------------')
@@ -654,8 +654,16 @@ def fetch_profile():
     return custom_response(message,data,status_code,error)
 
 @frappe.whitelist(allow_guest=True)
+def health():
+    """For uptime checks: is the site up and the database answering? Migrated from the Server Script Health Check."""
+    healthy = bool(frappe.db.get_value("User", "Administrator", "name"))
+    frappe.response.http_status_code = 200 if healthy else 500
+    frappe.response["success" if healthy else "error"] = True
+
+
+@frappe.whitelist(allow_guest=True)
 def fetch_full_profile():
-    if not is_service():
+    if not is_trusted_caller():
         limit_calls("fetch_full_profile", caller_address(), limit=300, seconds=60 * 60)
         if frappe.session.user == "Guest":
             # Visitors only need this to see whether their own number is registered.
@@ -678,7 +686,7 @@ def fetch_full_profile():
             status_code=400
             return custom_response(message,data,status_code,error)
 
-        if not may_act_for(user_name):
+        if not may_act_for(user_name) and not is_trusted_caller():
             # Others only learn that the number is registered.
             data["mobile"] = mobile_no
             data["registered"] = True
@@ -1382,7 +1390,7 @@ def create_program_participation(user, program_unique_id):
         program_participation.insert(ignore_permissions=True)
         logger.info(f"Created Program Participation for user {user} and program {program_name}")
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)  # WhatsApp sends the secret instead of logging in
 def get_action_count():
     """
     Public endpoint to fetch the number of events associated with a user based on their mobile number.
