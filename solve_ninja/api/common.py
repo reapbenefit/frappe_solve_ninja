@@ -982,7 +982,8 @@ def search_users_(filters=None, page_length=None, start=0):
                 u.name
             ORDER BY
                 hours_invested DESC,
-                u.full_name
+                u.full_name,
+                u.name
             {limit} 
             {offset};
                         """

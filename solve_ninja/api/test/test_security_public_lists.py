@@ -50,6 +50,9 @@ class TestPublicLists(Group2TestCase):
 					self.assertTrue(0 < len(call(**page)) <= 100)
 
 	def test_pages_do_not_overlap(self):
+		# Many members were imported together and share a creation time.
+		names = frappe.get_all("User", {"name": ["not in", ["Administrator", "Guest"]]}, pluck="name", limit=30, order_by="creation asc")
+		frappe.db.set_value("User", {"name": ["in", names]}, "creation", "2000-01-01", update_modified=False)
 		frappe.set_user("Guest")
 		for call in (user_api.get_ninjas, leaderboard.search_users_, common.search_users_):
 			with self.subTest(call=call.__name__):

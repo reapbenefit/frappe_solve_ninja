@@ -133,6 +133,7 @@ def get_ninjas(verified=False, page_length=None, start=0):
 		.orderby(
 			User.creation, order=frappe.qb.asc
 		)
+		.orderby(User.name)  # many share a creation time; without this, pages repeat or skip people
 	)
 	if verified:
 		query = query.where((User.verified_by.isnotnull()) & (User.verified_by != ''))

@@ -254,6 +254,7 @@ def search_users_(filters=None, page_length=10, start=0):
 			)
 			.orderby(Sum(Events.hours_invested), order=Order.desc)
 			.orderby(User.full_name, order=Order.asc)
+			.orderby(User.name)
 		)
 		
 		if time_condition:
@@ -281,6 +282,7 @@ def search_users_(filters=None, page_length=10, start=0):
 			)
 			.orderby(Coalesce(NinjaProfile.rank, 99999).as_("rank"), order=Order.asc)
 			.orderby(User.full_name, order=Order.asc)
+			.orderby(User.name)
 		)
 		# Apply `hr_range` Filter in Python (If Needed)
 		if filters.get("hr_range"):

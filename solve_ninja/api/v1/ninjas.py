@@ -264,7 +264,7 @@ def _fetch_listing_rows(
 
 	if needs_scoped_action_sort:
 		all_rows = frappe.db.sql(
-			f"{select_sql} ORDER BY full_name ASC",
+			f"{select_sql} ORDER BY full_name ASC, user_id ASC",
 			params,
 			as_dict=True,
 		)
@@ -308,19 +308,19 @@ def _build_order_clause(sort_by, sort_order):
 	Build a SQL ORDER BY clause from whitelisted columns only.
 
 	NULL last_active: NULLs are always sorted last (both asc and desc) via
-	``column IS NULL`` as the first sort key.
+	``column IS NULL`` as the first sort key. user_id keeps pages from repeating or skipping people.
 	"""
 	column = SORT_COLUMNS[sort_by]
 	direction = sort_order.upper()
 
 	if sort_by == "last_active":
 		# NULLs last regardless of asc/desc.
-		return f"{column} IS NULL, {column} {direction}, full_name ASC"
+		return f"{column} IS NULL, {column} {direction}, full_name ASC, user_id ASC"
 
 	if sort_by == "name":
-		return f"{column} {direction}"
+		return f"{column} {direction}, user_id ASC"
 
-	return f"{column} {direction}, full_name ASC"
+	return f"{column} {direction}, full_name ASC, user_id ASC"
 
 
 def _parse_bool(value):
