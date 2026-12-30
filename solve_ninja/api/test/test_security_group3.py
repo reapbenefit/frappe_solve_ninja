@@ -17,10 +17,12 @@ from solve_ninja.api import audio_transcribe, bhashini, campaign, common, events
 from solve_ninja.api import solve_event_participation, text_to_speech, voice_to_text
 from solve_ninja.api import user as user_api
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
-from solve_ninja.api.v1 import chat, initiative_request, solve_event
+from solve_ninja.api.v1 import chat, initiative_request, mentorship_request, solve_event
 from solve_ninja.patches import remove_guest_read_permissions, remove_role_field_from_public_user_forms
 from solve_ninja.services.events_manager import EventsManager
+from solve_ninja.services.mentorship_request_manager import MentorshipRequestManager
 from solve_ninja.solve_ninja.doctype.glific_settings import glific_settings
+from solve_ninja.utils import find_or_create_user_by_mobile
 
 
 def load_certificate():
@@ -197,6 +199,24 @@ class TestPaidFunctions(Group2TestCase):
 
 
 class TestVisitorAccess(Group2TestCase):
+	def test_mentorship_requests_need_a_real_mobile_number(self):
+		frappe.set_user("Guest")
+		for phone in ("%", "_", "@@@", "12345", "9" * 13, "98765abcde", "x@y.org", "९८७६५४३२१०"):
+			with self.subTest(phone=phone), patch.object(frappe, "enqueue") as enqueue:
+				with patch.object(frappe.local, "request_ip", None, create=True):
+					with self.request(mentee_name="Test", phone=phone):
+						reply = mentorship_request.create()
+				self.assertEqual(reply.status_code, 400)
+				enqueue.assert_not_called()
+				self.assertIsNone(find_or_create_user_by_mobile(phone))
+
+	def test_mentorship_requests_accept_normal_numbers(self):
+		frappe.set_user("Guest")
+		result = MentorshipRequestManager.create({"mentee_name": "Test", "phone": f"+91 {self.other.mobile_no[-10:]}"})
+		self.assertFalse(result.is_bad_request or result.is_internal_server_error, result.error_data)
+		mentee = frappe.db.get_value("Mentorship Request", result.data["id"], "mentee_user")
+		self.assertEqual(mentee, self.other.name)
+
 	def test_event_participation_needs_a_login(self):
 		self.assertNotIn(solve_event_participation.participate_solve_event, frappe.guest_methods)
 

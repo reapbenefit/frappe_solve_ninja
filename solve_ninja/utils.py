@@ -1,5 +1,6 @@
 from math import log, floor
 import json
+import re
 import frappe
 from typing import Any, Dict
 from frappe import _
@@ -12,8 +13,12 @@ def human_format(number):
 	magnitude = int(floor(log(number, k)))
 	return '%.2f%s' % (number / k**magnitude, units[magnitude])
 
+def is_mobile_number(mobile):
+    return bool(re.fullmatch(r"[0-9]{10}|[0-9]{12}", str(mobile or "")))
+
+
 def validate_and_normalize_mobile(mobile):
-    if not mobile or len(mobile) not in [10, 12] or not mobile.isdigit():
+    if not is_mobile_number(mobile):
         frappe.throw(_("Mobile number must be either 10 or 12 digits and numeric."))
 
     if len(mobile) == 10:
@@ -229,7 +234,11 @@ def find_or_create_user_by_mobile(mobile, whatsapp_name=None, event_unique_id=No
 				"is_new_user": False,
 				"name_used": None
 			}
-		
+
+		elif not is_mobile_number(mobile):
+			# Never make an account from something that is not a phone number.
+			return None
+
 		else:
 			frappe.enqueue(
 				"solve_ninja.utils.add_user_async",

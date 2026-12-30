@@ -1,6 +1,8 @@
+import re
+
 import frappe
 from typing import Any, Dict, Optional
-from solve_ninja.utils import log_integration_request
+from solve_ninja.utils import is_mobile_number, log_integration_request
 from solve_ninja.models.result import Result
 
 class MentorshipRequestManager:
@@ -26,12 +28,17 @@ class MentorshipRequestManager:
             ]
             if missing_fields:
                 raise ValueError(f"Missing required fields: {', '.join(missing_fields)}")
+            # An account is created from this number.
+            phone = re.sub(r"[\s+().-]", "", str(request_data.get("phone")))
+            if not is_mobile_number(phone):
+                result = Result.bad_request("Please enter a valid 10 or 12-digit mobile number")
+                return result
             else:
 
                 doc_payload: Dict[str, Any] = {
                     "doctype": "Mentorship Request",
                     "mentee": request_data.get("mentee_name"),
-                    "phone": request_data.get("phone"),
+                    "phone": phone,
                     "mentee_age": request_data.get("mentee_age"),
                     "mentee_whatsapp_id": request_data.get("mentee_whatsapp_id"),
                     "chat_session_id": request_data.get("chat_session_id"),

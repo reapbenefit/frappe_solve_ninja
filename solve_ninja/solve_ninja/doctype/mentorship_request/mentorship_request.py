@@ -21,7 +21,7 @@ class MentorshipRequest(Document):
 		"""
 		if self.phone and not self.mentee_user:
 			user_doc = find_or_create_user_by_mobile(self.phone, self.mentee or self.phone)
-			self.mentee_user = user_doc.get("user")
+			self.mentee_user = (user_doc or {}).get("user")
 
 	def update_mentor_details(self):
 		"""
