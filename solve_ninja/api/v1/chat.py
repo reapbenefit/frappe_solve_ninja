@@ -55,12 +55,12 @@ def continue_chat():
             error=True,
         )
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def end_chat(): # TODO: Implement this
     pass
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def add_chat_message():
     try:
         request_data = parse_request_data()
@@ -74,7 +74,7 @@ def add_chat_message():
             error=True,
         )
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def submit_feedback_for_session():
     try:
         request_data = parse_request_data()
@@ -88,7 +88,7 @@ def submit_feedback_for_session():
             error=True,
         )
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def get_chat_history():
     try:
         request_data = parse_request_data()
@@ -97,7 +97,7 @@ def get_chat_history():
         frappe.log_error(f"Error in get_chat_history: {str(e)}")
         return custom_response(message="Failed to get chat history", data={"error": str(e)}, status_code=500, error=True)
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def submit_feedback_for_chat_message():
     try:
         request_data = parse_request_data()
