@@ -7,6 +7,8 @@ from frappe.query_builder import Case, DocType, Order
 from frappe.query_builder.functions import Coalesce, Count, Sum
 from frappe.utils import cint, getdate, now_datetime
 
+from solve_ninja.access import hide_contact_names
+
 EXCLUDED_ORGS = ["RBINT", "Reap Benefit Team", "Reap Benefit SNLA program"]
 DEFAULT_DAYS = 30
 TOP_NINJAS_LIMIT = 10
@@ -278,7 +280,7 @@ def apply_ninja_user_joins(query, User, NinjaProfile, UserMetadata, UserOrganiza
 
 def build_profile_url(username):
 	base = frappe.conf.get("cmp_base_url") or frappe.utils.get_url()
-	return f"{base}/user-profile/{username}"
+	return f"{base}/user-profile/{username}" if username else ""
 
 
 def build_pagination(total_count, page_length, start):
@@ -435,7 +437,7 @@ def fetch_top_ninjas_by_org(org_ids, days, limit=TOP_NINJAS_LIMIT):
 	)
 
 	top_map = defaultdict(list)
-	for row in rows:
+	for row in hide_contact_names(rows):
 		org_id = row.org_id
 		if len(top_map[org_id]) >= limit:
 			continue
@@ -774,7 +776,7 @@ def fetch_organization_ninjas(filters, sort_by="total_actions", sort_order="desc
 			"hours_invested": row.hours_invested,
 			"last_action_date": row.last_action_date,
 		}
-		for row in raw_rows
+		for row in hide_contact_names(raw_rows)
 	]
 
 	if actions_from_date:

@@ -16,10 +16,12 @@ import requests
 from solve_ninja.utils import find_user_by_mobile, is_administrator_account, log_integration_request
 from solve_ninja.access import (
     caller_address,
+    hide_contact_names,
     is_service,
     limit_calls,
     limit_visitors,
     may_act_for,
+    name_without_contacts,
     page_bounds,
     require_act_for,
     require_own_mobile,
@@ -223,7 +225,7 @@ def search_users():
             user.pop("name", None)  # contains the phone number
 
 
-        data = users    
+        data = hide_contact_names(users)
     except Exception as e:
         logger.error(f'Error occured while searching user ith mobile - {mobile}')
         logger.error(e, exc_info=True)
@@ -443,8 +445,9 @@ def update_user():
             user_meta = frappe.get_meta("User")
             user_updates = {}
 
-            if user_data.get("first_name"):
-                first_name = user_data.get("first_name")
+            # WhatsApp may send the phone number as the name: keep the current name then.
+            first_name = name_without_contacts(user_data.get("first_name"))
+            if first_name:
                 existing_first_name, middle_name, last_name = frappe.db.get_value(
                     "User", user_name, ["first_name", "middle_name", "last_name"]
                 ) or (None, None, None)
@@ -1031,7 +1034,7 @@ def search_users_(filters=None, page_length=None, start=0):
         users = users[start:start + page_length]
     for user in users:
         user.pop("name", None)  # contains the phone number
-    return users
+    return hide_contact_names(users)
 
 @frappe.whitelist()
 def download_profile(user=None):

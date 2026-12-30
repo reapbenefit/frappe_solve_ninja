@@ -3,6 +3,8 @@ from frappe import qb
 from frappe.query_builder.functions import Count
 from samaaja.api.common import custom_response
 
+from solve_ninja.access import hide_contact_names
+
 @frappe.whitelist(allow_guest=True)
 def get_mentors(page_length=10, start=0):
 	"""
@@ -65,7 +67,7 @@ def get_mentors(page_length=10, start=0):
 		
 		result = query.run(as_dict=True)
 
-		for row in result:
+		for row in hide_contact_names(result):
 			# row.profile_url = f"{frappe.utils.get_url()}/user-profile/{row.username}"
 			row.user_image = f"{frappe.utils.get_url()}{row.user_image}" if row.user_image else None
 
@@ -155,7 +157,7 @@ def get_chapter_lead(page_length=10, start=0):
 		
 		result = query.run(as_dict=True)
 
-		for row in result:
+		for row in hide_contact_names(result):
 			# row.profile_url = f"{frappe.utils.get_url()}/user-profile/{row.username}"
 			row.user_image = f"{frappe.utils.get_url()}{row.user_image}" if row.user_image else None
 

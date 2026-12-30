@@ -7,10 +7,11 @@ import re
 
 import frappe
 
-from solve_ninja.access import EMAIL, public_name
+from solve_ninja.access import EMAIL, hide_contact_names, is_contact_username, name_without_contacts, public_name
 from solve_ninja.api import common, leaderboard
 from solve_ninja.api import user as user_api
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
+from solve_ninja.api.marketplace_utils import fetch_authors
 from solve_ninja.api.v1 import ninjas, samaaj_data
 
 
@@ -65,3 +66,89 @@ class TestPublicLists(Group2TestCase):
 			self.assertEqual(public_name(name), name)
 		for name in ("9876543210", "+91 98765 43210", "a@b.org"):
 			self.assertEqual(public_name(name), "Solve Ninja")
+
+	def new_member(self, **values):
+		mobile = "91" + str(6000000000 + int(frappe.generate_hash(length=7), 16))
+		doc = {"doctype": "User", "email": f"{mobile}@solveninja.org", "mobile_no": mobile, "send_welcome_email": 0}
+		frappe.set_user("Administrator")
+		user = frappe.get_doc({**doc, "first_name": mobile, **values}).insert(ignore_permissions=True)
+		return user.reload(), mobile
+
+	def test_a_new_member_never_gets_a_number_as_name(self):
+		user, mobile = self.new_member()
+		self.assertEqual((user.first_name, user.full_name), ("Solve Ninja", "Solve Ninja"))
+		self.assertTrue(user.username.startswith("solveninja-"))
+		for doctype, field in (("User Metadata", "full_name"), ("Ninja Profile", "ninja_name")):
+			with self.subTest(doctype=doctype):
+				self.assertNotIn(mobile, str(frappe.db.get_value(doctype, user.name, field)))
+		for number in (mobile[2:], f"+91 {mobile[2:7]} {mobile[7:]}", f"{mobile[2:]}@solveninja.org"):
+			with self.subTest(number=number):
+				user, _ = self.new_member(first_name=number)
+				self.assertEqual(user.full_name, "Solve Ninja")
+				self.assertFalse(is_contact_username(user.username))
+
+	def test_the_rest_of_the_name_is_kept(self):
+		user, mobile = self.new_member(first_name="Asha 9876543210", last_name="K")
+		self.assertEqual(user.full_name, "Asha K")
+		self.assertTrue(user.username.startswith("asha-k-"))
+		user, _ = self.new_member(first_name="98765", last_name="43210")
+		self.assertEqual(user.full_name, "Solve Ninja")
+
+	def test_saving_an_old_member_repairs_the_name(self):
+		user, mobile = self.new_member(first_name="Asha")
+		for old in (
+			{"first_name": mobile, "full_name": mobile, "username": f"{mobile}-abc123"},
+			{"first_name": "Asha", "full_name": "Asha", "username": f"{mobile}-abc123"},
+			{"first_name": "Asha", "full_name": "Asha", "username": "asha@gmailcom-abc123"},
+		):
+			with self.subTest(old=old["username"]):
+				frappe.db.set_value("User", user.name, old)
+				doc = frappe.get_doc("User", user.name)
+				doc.save(ignore_permissions=True)
+				doc.reload()
+				self.assertNotIn(mobile, doc.full_name + doc.username)
+				self.assertFalse(is_contact_username(doc.username))
+
+	def test_an_ordinary_member_is_left_alone(self):
+		user, _ = self.new_member(first_name="Asha", last_name="K")
+		before = (user.first_name, user.last_name, user.username)
+		user.save(ignore_permissions=True)
+		user.reload()
+		self.assertEqual((user.first_name, user.last_name, user.username), before)
+
+	def test_whatsapp_cannot_replace_a_name_with_a_number(self):
+		user, mobile = self.new_member(first_name="Asha")
+		with self.request():
+			frappe.local.form_dict = frappe._dict(mobile=mobile, first_name=mobile)
+			self.assertEqual(common.update_user().status_code, 200)
+		self.assertEqual(
+			frappe.db.get_value("User", user.name, ["first_name", "username"]), ("Asha", user.username)
+		)
+
+	def test_public_lists_hide_old_numbers(self):
+		mobile = "919876543210"
+		frappe.db.set_value("User", self.me.name, {"full_name": mobile, "first_name": mobile, "username": f"{mobile}-abc123"})
+		frappe.db.set_value("User Metadata", self.me.name, "publish_status", "Publish")
+		author = fetch_authors([self.me.name])[self.me.name]
+		self.assertEqual((author.full_name, author.first_name, author.username), ("Solve Ninja", "Solve Ninja", ""))
+		frappe.set_user("Guest")
+		rows = {
+			"directory": json.dumps(json.loads(ninjas.get_ninja_listing(search=mobile).get_data(as_text=True))["data"]["result"]),
+			"names": json.dumps(user_api.get_ninjas(), default=str),
+			"search": json.dumps(common.search_users_(json.dumps({"ninja": mobile})), default=str),
+			"leaderboard": json.dumps(leaderboard.search_users_(json.dumps({"ninja": mobile})), default=str),
+		}
+		for name, text in rows.items():
+			with self.subTest(list=name):
+				self.assertNotIn(mobile, text)
+		self.assertIn("Solve Ninja", rows["directory"])
+
+	def test_name_helpers(self):
+		for name, left in (("Asha", "Asha"), ("9876543210", ""), ("Asha (98765 43210)", "Asha"), ("a@b.org", ""), (None, "")):
+			with self.subTest(name=name):
+				self.assertEqual(name_without_contacts(name), left)
+		for username, contact in (("asha-12ab34", False), ("ninja2024-123456", True), ("919876543210-ab", True), ("a@gmailcom-x", True), (None, False)):
+			with self.subTest(username=username):
+				self.assertEqual(is_contact_username(username), contact)
+		row = {"full_name": None, "username": "asha-12ab34"}
+		self.assertEqual(hide_contact_names([dict(row)]), [row])

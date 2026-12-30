@@ -3,7 +3,7 @@ from collections import defaultdict
 from frappe.utils import cint, flt, format_datetime, get_datetime, add_days, nowdate
 from samaaja.api.common import custom_response
 
-from solve_ninja.access import limit_visitors, page_bounds
+from solve_ninja.access import hide_contact_names, limit_visitors, page_bounds
 from solve_ninja.api.v1.ninja_query_utils import (
 	fetch_event_action_counts_by_user,
 	fetch_org_event_action_metrics,
@@ -105,7 +105,7 @@ def get_ninja_listing(
 		skills_map = _get_top_skills_for_users(user_ids, limit=SKILL_LIMIT)
 
 		result = []
-		for row in rows:
+		for row in hide_contact_names(rows):
 			result.append(
 				{
 					"full_name": row.full_name,

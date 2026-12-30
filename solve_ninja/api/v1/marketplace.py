@@ -192,7 +192,7 @@ def get_ninjas_in_focus(page_length=50, start=0):
 						if tag_value:
 							user_tags_map[parent_name].append(tag_value)
 
-		for row in result:
+		for row in hide_contact_names(result):
 			# row.profile_url = f"{frappe.utils.get_url()}/user-profile/{row.username}"
 			row.user_image = f"{frappe.utils.get_url()}{row.user_image}" if row.user_image else None
 			row.media = f"{frappe.utils.get_url()}{row.media}" if row.media else None

@@ -15,6 +15,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_url, getdate
 
+from solve_ninja.access import hide_contact_names
+
 
 def reject_guest():
 	if not frappe.session.user or frappe.session.user == "Guest":
@@ -46,7 +48,7 @@ def fetch_authors(
 		filters=filters,
 		fields=["name", "username", "full_name", "first_name", "user_image"],
 	)
-	return {row.name: row for row in rows}
+	return {row.name: row for row in hide_contact_names(rows)}
 
 
 def skills_by_event_ids(event_ids: Iterable[str]) -> Dict[str, List[Dict[str, str]]]:

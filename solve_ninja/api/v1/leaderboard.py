@@ -7,6 +7,8 @@ from frappe.query_builder.functions import Coalesce, Sum, Count, Lower
 from datetime import timedelta
 from samaaja.api.common import custom_response
 
+from solve_ninja.access import hide_contact_names
+
 @frappe.whitelist(allow_guest=True)
 def get_top_reviewed_users(page_length=10, start=0, days=30, filters=None):
 	"""
@@ -179,7 +181,7 @@ def get_top_reviewed_users(page_length=10, start=0, days=30, filters=None):
 							user_tags_map[parent_name].append(tag_value)
 
 		# Assign Serial Numbers (Recent Rank) and add tags
-		for count, data in enumerate(users, start + 1):
+		for count, data in enumerate(hide_contact_names(users), start + 1):
 			data["user_image"] = f"{frappe.utils.get_url()}{data.user_image}" if data.user_image else None
 			data["recent_rank"] = count
 			# Add tags to user data

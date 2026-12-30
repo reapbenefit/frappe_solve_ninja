@@ -14,7 +14,15 @@ from solve_ninja.utils import parse_request_data
 from solve_ninja.services.glific_manager import GlificManager
 from solve_ninja.services.user.user_manager import queue_profile_summary
 from solve_ninja.api.single_message_action import _setting
-from solve_ninja.access import EMAIL, limit_visitors, page_bounds, public_name, require_act_for, require_own_mobile, save_review
+from solve_ninja.access import (
+	is_contact_username,
+	limit_visitors,
+	page_bounds,
+	public_name,
+	require_act_for,
+	require_own_mobile,
+	save_review,
+)
 
 @frappe.whitelist()
 def update_user_summary(mobile=None, username=None):
@@ -140,8 +148,8 @@ def get_ninjas(verified=False, page_length=None, start=0):
 	
 	query = query.limit(page_length).offset(start)
 	# Run the query with debug enabled
-	# A few usernames are an email address: leave those members out.
-	result = [row for row in query.run(as_dict=True) if not EMAIL.search(row.username or "")]
+	# Some old usernames are an email address or phone number: leave those members out.
+	result = [row for row in query.run(as_dict=True) if not is_contact_username(row.username)]
 
 	for row in result:
 		row.pop("name", None)  # contains the phone number

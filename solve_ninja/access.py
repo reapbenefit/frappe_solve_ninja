@@ -24,6 +24,9 @@ PRIVATE_KEYS = frozenset(
 	}
 )  # fmt: skip
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# Looser, for names only: usernames lose their dots, so "a@gmailcom" must count too.
+NAME_EMAIL = re.compile(r"\S+@\S+")
+NO_NAME = "Solve Ninja"
 # Indian mobile numbers: 10 digits starting with 6-9, with or without +91 / 0, written together or in groups.
 PHONE = re.compile(
 	r"(?<!\d)(?:(?:\+?91|0)[\s.-]?)?"
@@ -155,9 +158,38 @@ def caller_address():
 def public_name(name):
 	"""A name safe to show anyone: some members only have their phone number or email as a name."""
 	name = str(name or "").strip()
-	if EMAIL.search(name) or len(re.sub(r"\D", "", name)) >= 10:
-		return "Solve Ninja"
-	return name
+	return NO_NAME if is_contact(name) else name
+
+
+def is_contact(name):
+	"""True when a name holds an email address or enough digits for a phone number."""
+	return bool(NAME_EMAIL.search(name)) or len(re.sub(r"\D", "", name)) >= 10
+
+
+def name_without_contacts(name):
+	"""The name with phone numbers and emails taken out. Empty when nothing else is left."""
+	name = str(name or "").strip()
+	if not is_contact(name):
+		return name
+	name = PHONE.sub("", NAME_EMAIL.sub("", name)).strip(" -_,.()|:+")
+	return "" if is_contact(name) else name
+
+
+def is_contact_username(username):
+	"""Usernames are made from names, so an old one can hold a phone number or an email."""
+	username = str(username or "")
+	return "@" in username or bool(re.search(r"\d{10}", re.sub(r"[\W_]", "", username)))
+
+
+def hide_contact_names(rows):
+	"""Make rows about people safe for a public list. Call this before building profile links."""
+	for row in rows:
+		for field in ("full_name", "first_name"):
+			if row.get(field):
+				row[field] = public_name(row[field])
+		if is_contact_username(row.get("username")):
+			row["username"] = ""
+	return rows
 
 
 def hide_contacts(text):

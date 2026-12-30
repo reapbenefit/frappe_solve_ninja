@@ -6,7 +6,7 @@ from frappe.query_builder import DocType, Order
 from frappe.query_builder.functions import Coalesce, Sum, Count, Lower
 from datetime import timedelta
 
-from solve_ninja.access import limit_visitors, page_bounds
+from solve_ninja.access import hide_contact_names, limit_visitors, page_bounds
 
 states_of_india = [
 	"Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa",
@@ -318,7 +318,7 @@ def search_users_(filters=None, page_length=10, start=0):
 		for count, data in enumerate(users, start + 1):
 			data["recent_rank"] = count
 
-	for row in users:
+	for row in hide_contact_names(users):
 		row.pop("name", None)  # contains the phone number
 		if frappe.conf.get("cmp_base_url"):
 			row.user_profile = f"{frappe.conf.get('cmp_base_url')}/user-profile/{row.username}"
@@ -396,8 +396,7 @@ def get_campaigns(page_length=10, start=0):
 		.where(CampaignTemplate.published == 1)
 		.groupby(User.full_name, CampaignTemplate.name)
 	)
-	results = query.run(as_dict=True)
-	return results
+	return hide_contact_names(query.run(as_dict=True))
 
 def get_opportunities(page_length=10, start=0):
     start = cint(start)

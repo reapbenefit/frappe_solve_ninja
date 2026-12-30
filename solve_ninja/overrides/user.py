@@ -2,7 +2,11 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe.core.doctype.user.user import STANDARD_USERS
 from frappe.core.doctype.user.user import User as BaseUser
+from samaaja.overrides.user import username as samaaja_generate_username
+
+from solve_ninja.access import NO_NAME, is_contact, is_contact_username, name_without_contacts
 
 
 class CustomUser(BaseUser):
@@ -20,6 +24,35 @@ class CustomUser(BaseUser):
 	@headline.setter
 	def headline(self, value):
 		self.set("headline", value)
+
+	def before_insert(self):
+		self.remove_contacts_from_name()
+		super().before_insert()
+
+	def validate(self):
+		self.remove_contacts_from_name()
+		super().validate()
+
+	def remove_contacts_from_name(self):
+		"""
+		Names and usernames are public, so they may never hold a phone number or email.
+		People who join on WhatsApp without a name used to get their number as name.
+		"""
+		if self.name in STANDARD_USERS:
+			return
+		names = ("first_name", "middle_name", "last_name")
+		for field in names:
+			if self.get(field):
+				self.set(field, name_without_contacts(self.get(field)))
+		# A number can also be split over the fields.
+		if is_contact(" ".join(self.get(field) or "" for field in names)):
+			for field in names:
+				self.set(field, None)
+		self.first_name = self.first_name or NO_NAME
+
+		if is_contact_username(self.username):
+			self.username = None
+			samaaja_generate_username(self, None)
 
 	def on_trash(self):
 		"""
