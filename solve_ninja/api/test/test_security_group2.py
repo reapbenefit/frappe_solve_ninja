@@ -89,6 +89,12 @@ class TestPersonalData(Group2TestCase):
 			self.assertEqual(data["mobile"], self.other.mobile_no)
 			self.assertFalse(any(data.get(key) for key in ("full_name", "dob", "gender", "pin_code", "link", "name")))
 
+	def test_full_profile_needs_a_mobile_number(self):
+		frappe.set_user("Guest")
+		for mobile in (None, "", "   "):
+			with self.subTest(mobile=mobile), self.request(mobile=mobile):
+				self.assertEqual(body(common.fetch_full_profile())["message"], "Mobile number is required")
+
 	def test_full_profile_is_complete_for_the_owner_and_services(self):
 		for user in (self.other.name, self.service):
 			frappe.set_user(user)

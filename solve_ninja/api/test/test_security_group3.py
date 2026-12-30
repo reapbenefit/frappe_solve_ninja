@@ -154,6 +154,7 @@ class TestPaidFunctions(Group2TestCase):
 			"chat_message": (chat.continue_chat, 1500),
 			"add_contact_to_glific": (user_api.add_contact_to_glific, 500),
 			"add_user": (common.add_user, 500),
+			"fetch_full_profile_visitor": (common.fetch_full_profile, 60),
 			"voice_to_text": (lambda: audio_transcribe.voice_to_text("/private/files/x.wav"), 300),
 		}
 		frappe.set_user("Guest")

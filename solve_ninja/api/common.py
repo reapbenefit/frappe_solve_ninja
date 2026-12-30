@@ -652,6 +652,9 @@ def fetch_profile():
 def fetch_full_profile():
     if not is_service():
         limit_calls("fetch_full_profile", caller_address(), limit=300, seconds=60 * 60)
+        if frappe.session.user == "Guest":
+            # Visitors only need this to see whether their own number is registered.
+            limit_visitors("fetch_full_profile_visitor", limit=60)
     logger.info('STARTS - fetch full profile ------------')
     message='success'
     data = {
@@ -659,9 +662,11 @@ def fetch_full_profile():
     status_code=200
     error=False
     try:
-        user_data = json.loads(frappe.request.data)
-        mobile_no=user_data.get("mobile")
-        
+        user_data = json.loads(frappe.request.data or "{}")
+        mobile_no = str((user_data.get("mobile") if isinstance(user_data, dict) else None) or "").strip()
+        if not mobile_no:
+            return custom_response("Mobile number is required", data, 400, True)
+
         user_name, mobile, username = find_user_by_mobile(mobile_no)
         if not user_name:
             message='User not found with mobile no '+mobile_no
