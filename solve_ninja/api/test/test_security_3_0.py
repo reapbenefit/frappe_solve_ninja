@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import frappe
 
-from solve_ninja.api import consent, events_metadata
+from solve_ninja.api import consent, events_metadata, opportunity
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
 from solve_ninja.services.community_help_manager import CommunityHelpManager
 
@@ -42,6 +42,22 @@ class TestPinsAndHelp(Group2TestCase):
 				self.assertEqual(result["user"], self.other.username)
 				self.assertEqual(event in [pin["event_id"] for pin in result["pins"]], bool(pinned))
 				self.assertNotIn(self.other.mobile_no, frappe.as_json(result))
+
+	def test_pins_cannot_be_looked_up_by_user_id(self):
+		for user in ("Guest", self.me.name):
+			frappe.set_user(user)
+			for key in ("username", "user"):
+				with self.subTest(user=user, key=key), self.assertRaises(frappe.DoesNotExistError):
+					events_metadata.get_public_pins(**{key: self.other.name})
+		frappe.set_user(self.me.name)
+		self.assertEqual(events_metadata.get_public_pins(user=self.me.name)["user"], self.me.username)
+
+	def test_opportunities_do_not_return_the_reviewer(self):
+		kind = frappe.get_doc(
+			{"doctype": "Opportunity Type", "type": "Security test", "reviewer_email": "reviewer@example.com"}
+		).insert(ignore_permissions=True)
+		frappe.set_user("Guest")
+		self.assertEqual(opportunity.get_opportunity_doc("Security test"), {"name": kind.name, "type": kind.type})
 
 	def test_help_requests_do_not_return_the_phone(self):
 		name = self.help_request()

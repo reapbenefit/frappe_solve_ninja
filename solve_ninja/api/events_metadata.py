@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
+from solve_ninja.access import may_act_for
 from solve_ninja.api.marketplace_utils import public_file_url
 
 
@@ -302,17 +303,17 @@ def unpin_event(event):
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def get_public_pins(username=None, user=None, limit_start=0, limit=20):
 	"""
-	Public list of grid-pinned events for a user (username or User name).
+	Public list of grid-pinned events for a username. Only the member or a service may use the user ID.
 	Guest-allowed. Never returns email/phone.
 	"""
 	identifier = (username or user or "").strip()
 	if not identifier:
 		frappe.throw(_("username is required"), frappe.ValidationError)
 
-	if frappe.db.exists("User", identifier):
+	user_name = frappe.db.get_value("User", {"username": identifier}, "name")
+	# A user ID contains the phone number, so others may not use it to find out who has that number.
+	if not user_name and may_act_for(identifier) and frappe.db.exists("User", identifier):
 		user_name = identifier
-	else:
-		user_name = frappe.db.get_value("User", {"username": identifier}, "name")
 
 	if not user_name or user_name in ("Administrator", "Guest"):
 		frappe.throw(_("User not found"), frappe.DoesNotExistError)
