@@ -142,6 +142,8 @@ class TestPaidFunctions(Group2TestCase):
 			lambda: certificate.get_certificate(self.other.mobile_no, "x"),
 			lambda: common.download_profile(self.other.name),
 			glific_settings.connect_to_glific,
+			lambda: glific_settings.verify_glific_otp("123456"),
+			glific_settings.resend_glific_otp,
 		)
 		with patch.dict(frappe.local.conf, {"whatsapp_secret": None}):
 			for user in ("Guest", self.me.name):

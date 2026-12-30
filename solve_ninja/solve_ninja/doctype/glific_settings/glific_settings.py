@@ -9,21 +9,94 @@ import time
 import random
 from psycopg2.errors import SerializationFailure
 
+from solve_ninja.access import limit_calls
+
 DEFAULT_GRAPHQL_TIMEOUT = 15
 WA_MAYTAPI_SYNC_TIMEOUT = 180
 DELETE_GROUP_TIMEOUT = 3600
+LOGIN_MFA_CACHE_KEY = "glific_settings:login_mfa_required"
+OTP_RESEND_CACHE_KEY = "glific_settings:otp_resend"
+OTP_VERIFY_LIMIT_NAME = "glific_otp_verify"
+OTP_RESEND_SECONDS = 30
+OTP_VERIFY_LIMIT = 10
+OTP_VERIFY_WINDOW = 10 * 60
+LOGIN_MFA_FLAG_SECONDS = 15 * 60
+MFA_REAUTH_MESSAGE = "Glific session expired. Open Glific Settings and Connect with the OTP."
 
 logger = frappe.logger("api", allow_site=True, file_count=50)
 logger.setLevel("DEBUG")
 
+
+def _glific_error_message(response):
+    """Return Glific's error text without including tokens or secrets."""
+    try:
+        body = response.json()
+    except ValueError:
+        text = (response.text or "").strip()
+        return text or None
+
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if isinstance(error, dict):
+        return error.get("message") or None
+    if isinstance(error, str):
+        return error
+    return None
+
+
 class GlificSettings(Document):
     def connect_to_glific(self):
-        """Connect to Glific using the provided settings."""
+        """Start Glific staff login. Tokens are saved only when Glific returns them."""
         self._validate_connection_fields()
         try:
-            return self._get_glific_session()
+            result = self._get_glific_session()
         except Exception as e:
             frappe.throw(f"Failed to connect to Glific: {str(e)}")
+
+        if result.get("mfa_required"):
+            self._mark_otp_sent()
+            return {
+                "success": False,
+                "mfa_required": True,
+                "sent_to": result.get("sent_to") or [],
+                "msg": "Enter the Glific login code to finish connecting.",
+            }
+        if result.get("success"):
+            return result
+        frappe.throw(result.get("msg") or "Failed to connect to Glific.")
+
+    def verify_glific_otp(self, otp):
+        """Complete Glific staff login with the one-time code."""
+        self._validate_connection_fields()
+        otp = str(otp or "").strip()
+        if not otp.isdigit() or len(otp) != 6:
+            frappe.throw("Please enter a valid 6-digit OTP.")
+
+        limit_calls(OTP_VERIFY_LIMIT_NAME, "glific_settings", OTP_VERIFY_LIMIT, OTP_VERIFY_WINDOW)
+        result = self._get_glific_session(otp=otp)
+        if result.get("success"):
+            return result
+        if result.get("mfa_required"):
+            frappe.throw("Glific still requires a login code. Request a new code and try again.")
+        return result
+
+    def resend_glific_otp(self):
+        """Ask Glific to send a new staff login code."""
+        self._validate_connection_fields()
+        self._enforce_otp_resend_cooldown()
+        result = self._get_glific_session()
+        if result.get("success"):
+            return result
+        if result.get("mfa_required"):
+            self._mark_otp_sent()
+            return {
+                "success": False,
+                "mfa_required": True,
+                "sent_to": result.get("sent_to") or [],
+                "msg": "A new Glific login code was sent.",
+            }
+        frappe.throw(result.get("msg") or "Failed to resend the Glific login code.")
 
     def refresh_access_token(self):
         """Refresh Glific access token."""
@@ -58,12 +131,36 @@ class GlificSettings(Document):
     def _post(self, url, payload, headers, timeout=DEFAULT_GRAPHQL_TIMEOUT, context=None):
         try:
             response = requests.post(url, json=payload, headers=headers, timeout=timeout)
+            glific_message = _glific_error_message(response)
             if response.status_code == 401:
-                frappe.log_error(f"Glific 401 Unauthorized: {response.text}", f"Glific API Error ({url})")
-                return {"error": "Unauthorized (401): Invalid credentials or token. Please re-authenticate.", "status_code": 401}
+                log_detail = glific_message or "Unauthorized"
+                frappe.log_error(f"Glific 401 Unauthorized: {log_detail}", f"Glific API Error ({url})")
+                error = (
+                    glific_message
+                    if context == "login" and glific_message
+                    else "Unauthorized (401): Invalid credentials or token. Please re-authenticate."
+                )
+                return {"error": error, "message": glific_message, "status_code": 401}
             if response.status_code == 403:
-                frappe.log_error(f"Glific 403 Forbidden: {response.text}", f"Glific API Error ({url})")
-                return {"error": "Forbidden (403): Access denied. Please check your permissions.", "status_code": 403}
+                log_detail = glific_message or "Forbidden"
+                frappe.log_error(f"Glific 403 Forbidden: {log_detail}", f"Glific API Error ({url})")
+                error = (
+                    glific_message
+                    if context == "login" and glific_message
+                    else "Forbidden (403): Access denied. Please check your permissions."
+                )
+                return {"error": error, "message": glific_message, "status_code": 403}
+            if response.status_code in (400, 429):
+                log_detail = glific_message or f"HTTP {response.status_code}"
+                frappe.log_error(
+                    f"Glific {response.status_code}: {log_detail}",
+                    f"Glific API Error ({url})",
+                )
+                return {
+                    "error": glific_message or f"Glific request failed ({response.status_code}).",
+                    "message": glific_message,
+                    "status_code": response.status_code,
+                }
             response.raise_for_status()
             return response.json()
         except requests.Timeout:
@@ -100,6 +197,7 @@ class GlificSettings(Document):
             self.renewal_token = data["renewal_token"]
             self.token_expiry_time = data.get("token_expiry_time")
             self.last_login_time = data.get("last_login_time")
+            self._clear_login_mfa_required()
 
         lock = None
         try:
@@ -118,6 +216,7 @@ class GlificSettings(Document):
         self.renewal_token = data.get("renewal_token")
         self.token_expiry_time = data.get("token_expiry_time")
         self.last_login_time = data.get("last_login_time")
+        self._clear_login_mfa_required()
 
     def _save_with_retry(self, fn, attempts=5):
         for i in range(attempts):
@@ -137,8 +236,8 @@ class GlificSettings(Document):
     def _api_post_with_reauth(self, endpoint, payload, headers=None, retry=True):
         """
         Makes a POST request. If 401, tries to refresh token, then retry.
-        If still 401, tries full session login, then retry.
-        If still 401, throws authentication error.
+        If still 401, tries password login only when Glific returns tokens immediately.
+        If Glific asks for OTP, stop instead of sending more staff codes.
         """
         url = self._make_api_url(endpoint)
         if headers is None:
@@ -146,48 +245,77 @@ class GlificSettings(Document):
         response_data = self._post(url, payload, headers)
 
         if response_data.get("status_code") == 401 and retry:
-            # Try refresh_token first
-            refresh_result = self._refresh_token()
-            if refresh_result.get("success"):
+            if self._recover_glific_auth():
                 headers = self._get_headers(token=self.access_token)
                 response_data = self._post(url, payload, headers)
                 if response_data.get("status_code") != 401:
                     return response_data
 
-            # If still 401, try full login
-            login_result = self._get_glific_session()
-            if login_result.get("success"):
-                headers = self._get_headers(token=self.access_token)
-                response_data = self._post(url, payload, headers)
-                if response_data.get("status_code") != 401:
-                    return response_data
-
-            # If still 401, give up
             frappe.throw("Authentication failed with Glific after retries (refresh & re-login). Please check credentials or renewal token.")
 
         return response_data
 
-    def _get_glific_session(self):
-        """Login and save tokens."""
+    def _recover_glific_auth(self):
+        """Renew the session, then try one password login if Glific does not require OTP."""
+        refresh_result = self._refresh_token()
+        if refresh_result.get("success"):
+            return True
+
+        if self._login_mfa_required():
+            frappe.throw(MFA_REAUTH_MESSAGE)
+
+        login_result = self._get_glific_session()
+        if login_result.get("success"):
+            return True
+        if login_result.get("mfa_required"):
+            self._mark_login_mfa_required()
+            frappe.throw(MFA_REAUTH_MESSAGE)
+        return False
+
+    def _session_payload(self, otp=None):
+        user = {
+            "phone": self.phone,
+            "password": self.get_password(),
+        }
+        if otp:
+            user["otp"] = otp
+        return {"user": user}
+
+    def _get_glific_session(self, otp=None):
+        """Login with phone and password, plus OTP when Glific requires it."""
         url = self._make_api_url("/api/v1/session")
         headers = self._get_headers()
-        payload = {
-            "user": {
-                "phone": self.phone,
-                "password": self.get_password()
-            }
-        }
-        response_data = self._post(url, payload, headers)
-        if response_data.get("status_code") == 401:
-            frappe.throw("Glific authentication failed: Unauthorized (401). Please check your credentials.")
-        if response_data.get("status_code") == 403:
-            frappe.throw("Glific authentication failed: Forbidden (403). Please check your permissions.")
+        response_data = self._post(url, self._session_payload(otp), headers, context="login")
+        status_code = response_data.get("status_code")
+        glific_message = response_data.get("message") or response_data.get("error")
 
-        data = (response_data or {}).get("data")
-        if data and data.get("access_token"):
+        if status_code == 401:
+            frappe.throw(glific_message or "Invalid phone or password.")
+        if status_code == 403:
+            frappe.throw(glific_message or "Glific organization is suspended or paused.")
+        if status_code == 400:
+            return {
+                "success": False,
+                "msg": glific_message or "The code is wrong or has expired.",
+            }
+        if status_code == 429:
+            frappe.throw(glific_message or "Too many Glific login attempts. Please try again later.")
+
+        data = (response_data or {}).get("data") or {}
+        if data.get("access_token"):
             self._save_tokens(data)
             return {"success": True, "msg": "Connected to Glific"}
-        return {"success": False, "msg": f"Invalid response: {json.dumps(response_data)}"}
+        if data.get("mfa_required"):
+            sent_to = data.get("sent_to") or []
+            if not isinstance(sent_to, list):
+                sent_to = [sent_to]
+            return {
+                "success": False,
+                "mfa_required": True,
+                "sent_to": sent_to,
+                "msg": "Glific sent a login code.",
+            }
+        return {"success": False, "msg": "Glific login did not return a session."}
 
     def _refresh_token(self):
         """Refresh tokens using renewal token."""
@@ -207,7 +335,23 @@ class GlificSettings(Document):
         if data and data.get("access_token"):
             self._save_tokens(data)
             return {"success": True, "msg": "Token refreshed"}
-        return {"success": False, "msg": f"Invalid response: {json.dumps(response_data)}"}
+        return {"success": False, "msg": "Token refresh did not return a session."}
+
+    def _login_mfa_required(self):
+        return bool(frappe.cache().get_value(LOGIN_MFA_CACHE_KEY))
+
+    def _mark_login_mfa_required(self):
+        frappe.cache().set_value(LOGIN_MFA_CACHE_KEY, 1, expires_in_sec=LOGIN_MFA_FLAG_SECONDS)
+
+    def _clear_login_mfa_required(self):
+        frappe.cache().delete_value(LOGIN_MFA_CACHE_KEY)
+
+    def _mark_otp_sent(self):
+        frappe.cache().set_value(OTP_RESEND_CACHE_KEY, 1, expires_in_sec=OTP_RESEND_SECONDS)
+
+    def _enforce_otp_resend_cooldown(self):
+        if frappe.cache().get_value(OTP_RESEND_CACHE_KEY):
+            frappe.throw("Please wait 30 seconds before asking for another code.")
 
 
     def call_some_protected_api(self, custom_payload):
@@ -908,21 +1052,13 @@ class GlificSettings(Document):
         response_data = self._post(url, payload, headers, timeout=timeout, context=context)
 
         if response_data.get("status_code") == 401 and retry:
-            refresh_result = self._refresh_token()
-            if refresh_result.get("success"):
+            if self._recover_glific_auth():
                 headers = self._get_headers(token=self.access_token)
                 response_data = self._post(url, payload, headers, timeout=timeout, context=context)
                 if response_data.get("status_code") != 401:
                     return response_data
 
-            login_result = self._get_glific_session()
-            if login_result.get("success"):
-                headers = self._get_headers(token=self.access_token)
-                response_data = self._post(url, payload, headers, timeout=timeout, context=context)
-                if response_data.get("status_code") != 401:
-                    return response_data
-
-            frappe.log_error(json.dumps(response_data), "GraphQL Auth Retry Failed")
+            frappe.log_error("GraphQL auth retry failed after renew and password login.", "GraphQL Auth Retry Failed")
             frappe.throw("Authentication failed with Glific after retries (refresh & re-login).")
 
         """ if response_data.get("status_code") == 200:
@@ -964,3 +1100,17 @@ def connect_to_glific():
     frappe.only_for("System Manager")
     glific_settings = frappe.get_doc("Glific Settings")
     return glific_settings.connect_to_glific()
+
+
+@frappe.whitelist()
+def verify_glific_otp(otp):
+    frappe.only_for("System Manager")
+    glific_settings = frappe.get_doc("Glific Settings")
+    return glific_settings.verify_glific_otp(otp)
+
+
+@frappe.whitelist()
+def resend_glific_otp():
+    frappe.only_for("System Manager")
+    glific_settings = frappe.get_doc("Glific Settings")
+    return glific_settings.resend_glific_otp()
