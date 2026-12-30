@@ -437,7 +437,7 @@ def get_sessions_to_clear(user=None, keep_current=False, device=None):
 	return query.run(pluck=True)
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def add_contact_to_glific():
 	limit_visitors("add_contact_to_glific", limit=500)
 	try:

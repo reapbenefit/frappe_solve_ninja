@@ -17,7 +17,7 @@ def _check_message():
         limit_calls("chat_session", data["session_id"], limit=200, seconds=24 * 60 * 60)
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def initiate_chat():
     """First message of a chat. Returns response + session_id."""
     limit_visitors("start_chat", limit=200)
@@ -36,7 +36,7 @@ def initiate_chat():
             error=True,
         )
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def continue_chat():
     """Follow-up message. Requires user_message + session_id."""
     limit_visitors("chat_message", limit=1500)
