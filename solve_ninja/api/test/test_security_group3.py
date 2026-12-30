@@ -13,11 +13,12 @@ from unittest.mock import MagicMock, patch
 import frappe
 
 from solve_ninja import safe_fetch
-from solve_ninja.api import audio_transcribe, bhashini, common, text_to_speech, voice_to_text
+from solve_ninja.api import audio_transcribe, bhashini, campaign, common, events_metadata
+from solve_ninja.api import solve_event_participation, text_to_speech, voice_to_text
 from solve_ninja.api import user as user_api
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
-from solve_ninja.api.v1 import chat, solve_event
-from solve_ninja.patches import remove_role_field_from_public_user_forms
+from solve_ninja.api.v1 import chat, initiative_request, solve_event
+from solve_ninja.patches import remove_guest_read_permissions, remove_role_field_from_public_user_forms
 from solve_ninja.services.events_manager import EventsManager
 from solve_ninja.solve_ninja.doctype.glific_settings import glific_settings
 
@@ -155,6 +156,9 @@ class TestPaidFunctions(Group2TestCase):
 			"add_contact_to_glific": (user_api.add_contact_to_glific, 500),
 			"add_user": (common.add_user, 500),
 			"fetch_full_profile_visitor": (common.fetch_full_profile, 60),
+			"campaign_petition": (lambda: campaign.submit_campaign_petition({}), 100),
+			"action_view": (lambda: events_metadata.record_action_view("x"), 1000),
+			"initiative_request": (initiative_request.submit_initiative_request, 100),
 			"voice_to_text": (lambda: audio_transcribe.voice_to_text("/private/files/x.wav"), 300),
 		}
 		frappe.set_user("Guest")
@@ -179,6 +183,24 @@ class TestPaidFunctions(Group2TestCase):
 			reply.assert_not_called()
 			with self.request(user_message="Hello", use_case="x"):
 				self.assertEqual(chat.initiate_chat()["session_id"], "x")
+
+
+class TestVisitorAccess(Group2TestCase):
+	def test_event_participation_needs_a_login(self):
+		self.assertNotIn(solve_event_participation.participate_solve_event, frappe.guest_methods)
+
+	def test_visitors_cannot_read_records_directly(self):
+		remove_guest_read_permissions.execute()
+		for doctype in remove_guest_read_permissions.DOCTYPES:
+			with self.subTest(doctype=doctype):
+				folder = Path(frappe.get_app_path("solve_ninja", "solve_ninja", "doctype", frappe.scrub(doctype)))
+				definition = frappe.parse_json((folder / f"{frappe.scrub(doctype)}.json").read_text())
+				self.assertNotIn("Guest", [row["role"] for row in definition["permissions"]])
+				self.assertFalse(frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": "Guest"}))
+
+	def test_visitors_still_see_rooms(self):
+		frappe.set_user("Guest")
+		self.assertEqual(solve_event.get_adda_rooms()["status"], "success")
 
 
 class TestSettings(Group2TestCase):

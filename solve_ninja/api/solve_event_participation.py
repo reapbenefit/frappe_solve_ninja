@@ -1,7 +1,8 @@
 import frappe
 from frappe.model.document import get_doc
 
-@frappe.whitelist(allow_guest=True)
+# Login required: the reply shows whether a number is registered.
+@frappe.whitelist()
 def participate_solve_event():
     import json
     data = json.loads(frappe.request.data)

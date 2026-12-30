@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
-from solve_ninja.access import may_act_for
+from solve_ninja.access import limit_visitors, may_act_for
 from solve_ninja.api.marketplace_utils import public_file_url
 
 
@@ -185,6 +185,7 @@ def record_action_view(event=None, event_id=None):
 	Guest OK. Owner opening their own action does not increment (V1).
 	No refresh dedupe in V1 — atomic increment only.
 	"""
+	limit_visitors("action_view", limit=1000)
 	event_name = (event or event_id or "").strip()
 	if not event_name:
 		frappe.throw(_("event is required"), frappe.ValidationError)

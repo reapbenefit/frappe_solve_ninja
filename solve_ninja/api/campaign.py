@@ -1,8 +1,12 @@
 import frappe
 import json
 
+from solve_ninja.access import limit_visitors
+
 @frappe.whitelist(allow_guest=True)
 def submit_campaign_petition(data):
+    # Each petition sends emails.
+    limit_visitors("campaign_petition", limit=100)
     try:
         if isinstance(data, str):
             data = frappe._dict(json.loads(data))

@@ -34,3 +34,4 @@ solve_ninja.patches.seed_milestone_themes
 solve_ninja.patches.add_onboarding_interests_to_user_metadata
 solve_ninja.patches.backfill_ninja_profile_project_views
 solve_ninja.patches.seed_consent_documents
+solve_ninja.patches.remove_guest_read_permissions

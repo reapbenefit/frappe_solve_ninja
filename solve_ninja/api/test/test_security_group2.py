@@ -201,6 +201,10 @@ class TestLoginCodes(Group2TestCase):
 		manager.post_login.assert_called_once()
 
 	def test_only_five_codes_are_sent(self):
+		# The counter outlives the rollback: without this, a second run fails and the member gets no codes.
+		key = frappe.cache.make_key(f"limit:send_otp_to:{self.other.mobile_no[-10:]}")
+		frappe.cache.delete(key)
+		self.addCleanup(frappe.cache.delete, key)
 		frappe.set_user("Guest")
 		with patch.object(auth, "send_hsm_otp", return_value=True) as send:
 			results = [auth.send_otp(self.other.mobile_no)["success"] for _ in range(7)]

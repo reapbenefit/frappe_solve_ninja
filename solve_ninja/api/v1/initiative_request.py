@@ -2,6 +2,8 @@ import frappe
 import json
 from samaaja.api.common import custom_response
 
+from solve_ninja.access import limit_visitors
+
 # Valid initiative types
 VALID_INITIATIVE_TYPES = [
 	"Request SolveCon",
@@ -55,6 +57,7 @@ def submit_initiative_request():
 	Returns:
 	- Success message with created record ID or error details
 	"""
+	limit_visitors("initiative_request", limit=100)
 	try:
 		# Parse request data
 		if frappe.request.data:
