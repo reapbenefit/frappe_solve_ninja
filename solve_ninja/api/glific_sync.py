@@ -1,6 +1,5 @@
 import os
 import frappe
-from frappe.utils import logger
 import traceback
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -11,8 +10,8 @@ from solve_ninja.api.user import update_user_creation_field
 from solve_ninja.api.common import update_user_metadata, update_ninja_profile
 from solve_ninja.utils import find_user_by_mobile, validate_and_normalize_mobile
 
-logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
+logger.setLevel("DEBUG")
 
 GLIFIC_BQ_DATASET = "glific-301906.918095500118"
 

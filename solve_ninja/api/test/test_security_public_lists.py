@@ -2,14 +2,16 @@
 # For license information, please see license.txt
 """Public lists never show phone numbers or emails. Everything is rolled back."""
 
+import json
 import re
 
 import frappe
 
 from solve_ninja.access import EMAIL, public_name
+from solve_ninja.api import common, leaderboard
 from solve_ninja.api import user as user_api
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
-from solve_ninja.api.v1 import samaaj_data
+from solve_ninja.api.v1 import ninjas, samaaj_data
 
 
 class TestPublicLists(Group2TestCase):
@@ -36,6 +38,24 @@ class TestPublicLists(Group2TestCase):
 			for value in (row.full_name, row.username, str(row.verified_by)):
 				self.assertFalse(EMAIL.search(value or ""))
 			self.assertFalse(re.search(r"\d{10}", row.full_name))
+
+	def test_nobody_gets_every_member_at_once(self):
+		def listing(**page):
+			return json.loads(ninjas.get_ninja_listing(**page).get_data(as_text=True))["data"]["result"]
+
+		frappe.set_user("Guest")
+		for call in (user_api.get_ninjas, leaderboard.search_users_, common.search_users_, listing):
+			for page in ({"page_length": 100000}, {"page_length": "abc", "start": -1}, {"page_length": -5}, {}):
+				with self.subTest(call=call.__name__, page=page):
+					self.assertTrue(0 < len(call(**page)) <= 100)
+
+	def test_pages_do_not_overlap(self):
+		frappe.set_user("Guest")
+		for call in (user_api.get_ninjas, leaderboard.search_users_, common.search_users_):
+			with self.subTest(call=call.__name__):
+				first, second = (call(page_length=5, start=start) for start in (0, 5))
+				whole = call(page_length=10)
+				self.assertEqual([row.username for row in first + second], [row.username for row in whole])
 
 	def test_ordinary_names_are_kept(self):
 		for name in ("Asha K", "Ninja 2024", "ஆஷா"):

@@ -277,5 +277,5 @@ class TestSearch(SecurityTestCase):
 		)
 		if not rows:
 			self.skipTest("No organization with actions on this site")
-		self.assertEqual(len(self.search(rows[0][0])), rows[0][1])
+		self.assertEqual(len(self.search(rows[0][0])), min(rows[0][1], 100))
 		self.assertEqual(len(common.search_users_(page_length=3)), 3)

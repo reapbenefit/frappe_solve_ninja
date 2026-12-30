@@ -4,14 +4,13 @@
 import frappe
 from frappe.utils import pretty_date, cint
 from frappe import _
-from frappe.utils import logger
 from solve_ninja.api.follow import session_follows
 from solve_ninja.api.profile_edit import serialize_portfolio
 from solve_ninja.models.user_portfolio import UserPortfolio
 from solve_ninja.access import hide_contacts, hide_private, limit_visitors, may_act_for, public_name, require_act_for
 
-logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
+logger.setLevel("DEBUG")
 
 # The only fields a visitor without a login receives.
 PUBLIC_USER_FIELDS = ("first_name", "last_name", "full_name", "username", "bio")

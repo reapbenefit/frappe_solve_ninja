@@ -6,16 +6,15 @@ from solve_ninja.api.common import validate_and_normalize_mobile
 from frappe.sessions import delete_session
 from frappe.query_builder import Order
 from frappe.handler import logout as frappe_logout
-from frappe.utils import logger
-logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
+logger.setLevel("DEBUG")
 from solve_ninja.utils import find_user_by_mobile
 import requests
 from solve_ninja.utils import parse_request_data
 from solve_ninja.services.glific_manager import GlificManager
 from solve_ninja.services.user.user_manager import queue_profile_summary
 from solve_ninja.api.single_message_action import _setting
-from solve_ninja.access import EMAIL, limit_visitors, public_name, require_act_for, require_own_mobile, save_review
+from solve_ninja.access import EMAIL, limit_visitors, page_bounds, public_name, require_act_for, require_own_mobile, save_review
 
 @frappe.whitelist()
 def update_user_summary(mobile=None, username=None):
@@ -112,6 +111,8 @@ def submit_user_review(review):
 
 @frappe.whitelist(allow_guest=True)
 def get_ninjas(verified=False, page_length=None, start=0):
+	limit_visitors("member_lists", limit=3000)
+	page_length, start = page_bounds(page_length, start)
 	Events = frappe.qb.DocType("Events")
 	User = frappe.qb.DocType("User")
 
@@ -136,11 +137,7 @@ def get_ninjas(verified=False, page_length=None, start=0):
 	if verified:
 		query = query.where((User.verified_by.isnotnull()) & (User.verified_by != ''))
 	
-	if page_length:
-		query = query.limit(page_length)
-	
-	if start:
-		query = query.offset(start)
+	query = query.limit(page_length).offset(start)
 	# Run the query with debug enabled
 	# A few usernames are an email address: leave those members out.
 	result = [row for row in query.run(as_dict=True) if not EMAIL.search(row.username or "")]

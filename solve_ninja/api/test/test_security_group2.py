@@ -69,7 +69,7 @@ class TestPersonalData(Group2TestCase):
 			frappe.form_dict.update(username="a", search="a")
 			results = {
 				"ninjas": user_api.get_ninjas(page_length=5),
-				"leaderboard": leaderboard.search_users_(raw=True, page_length=5),
+				"leaderboard": leaderboard.search_users_(page_length=5),
 				"common": common.search_users_(page_length=5),
 				"homepage": body(leaderboard_v1.get_top_reviewed_users(page_length=5, days=3650)),
 			}

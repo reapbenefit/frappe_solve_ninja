@@ -5,7 +5,6 @@ import frappe
 from frappe.model.document import Document
 import requests
 import json
-from frappe.utils import logger
 import time
 import random
 from psycopg2.errors import SerializationFailure
@@ -14,8 +13,8 @@ DEFAULT_GRAPHQL_TIMEOUT = 15
 WA_MAYTAPI_SYNC_TIMEOUT = 180
 DELETE_GROUP_TIMEOUT = 3600
 
-logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
+logger.setLevel("DEBUG")
 
 class GlificSettings(Document):
     def connect_to_glific(self):

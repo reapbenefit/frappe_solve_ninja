@@ -3,6 +3,7 @@ from collections import defaultdict
 from frappe.utils import cint, flt, format_datetime, get_datetime, add_days, nowdate
 from samaaja.api.common import custom_response
 
+from solve_ninja.access import limit_visitors, page_bounds
 from solve_ninja.api.v1.ninja_query_utils import (
 	fetch_event_action_counts_by_user,
 	fetch_org_event_action_metrics,
@@ -54,9 +55,9 @@ def get_ninja_listing(
 	Public ninja directory backed by vw_ninja_listing with server-side filters,
 	sorting, pagination, and top skill names loaded per page.
 	"""
+	limit_visitors("member_lists", limit=3000)
 	try:
-		page_length = min(cint(page_length) or DEFAULT_PAGE_LENGTH, MAX_PAGE_LENGTH)
-		start = cint(start)
+		page_length, start = page_bounds(page_length, start, DEFAULT_PAGE_LENGTH, MAX_PAGE_LENGTH)
 		sort_by, sort_order = _normalize_sort(sort_by, sort_order)
 		has_actions_only = _parse_bool(has_actions_only)
 		skill_titles = _parse_skills(skills)

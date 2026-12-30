@@ -18,7 +18,7 @@ CACHE_SECONDS = 60
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def get_portfolio(username: str):
+def get_portfolio(username: str = ""):
 	"""Profile, actions and skills of one person, without their email or AI chats."""
 	user = frappe.db.get_value("User", {"username": username}, "name") if username else None
 	if not user or user in ("Administrator", "Guest"):

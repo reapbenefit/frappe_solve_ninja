@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import frappe
 from frappe import _
 from frappe.model.base_document import BaseDocument
+from frappe.utils import cint
 
 from solve_ninja.utils import find_user_by_mobile
 
@@ -140,6 +141,11 @@ def limit_calls(name, identity, limit, seconds):
 	frappe.cache.set(key, 0, ex=seconds, nx=True)
 	if frappe.cache.incrby(key, 1) > limit:
 		frappe.throw(_("Too many attempts. Please try again later."), frappe.TooManyRequestsError)
+
+
+def page_bounds(page_length, start, default=100, most=100):
+	"""Safe page size and offset for public lists, so nobody gets every member in one reply."""
+	return min(max(cint(page_length), 0) or default, most), max(cint(start), 0)
 
 
 def caller_address():

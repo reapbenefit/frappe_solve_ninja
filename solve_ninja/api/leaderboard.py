@@ -6,6 +6,8 @@ from frappe.query_builder import DocType, Order
 from frappe.query_builder.functions import Coalesce, Sum, Count, Lower
 from datetime import timedelta
 
+from solve_ninja.access import limit_visitors, page_bounds
+
 states_of_india = [
 	"Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa",
 	"Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala",
@@ -193,9 +195,9 @@ def update_user_rank():
         )
 
 @frappe.whitelist(allow_guest=True)
-def search_users_(filters=None, raw=False, page_length=10, start=0):
-	start = cint(start)
-	page_length = cint(page_length)
+def search_users_(filters=None, page_length=10, start=0):
+	limit_visitors("member_lists", limit=3000)
+	page_length, start = page_bounds(page_length, start, default=10)
 	
 	filters = json.loads(filters) if filters else {}
 
@@ -304,8 +306,7 @@ def search_users_(filters=None, raw=False, page_length=10, start=0):
 		full_name_filter = f"%{filters['ninja'].lower()}%"
 		query = query.where(Lower(User.full_name).like(full_name_filter))
 	# Apply Pagination
-	if not raw:
-		query = query.limit(page_length).offset(start)
+	query = query.limit(page_length).offset(start)
 
 	# Execute Query
 	users = query.run(as_dict=True)

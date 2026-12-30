@@ -3,10 +3,9 @@ import json
 import base64
 import requests
 from frappe.utils.file_manager import save_file_on_filesystem
-from frappe.utils import logger
 from solve_ninja.access import require_trusted_caller
-logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
+logger.setLevel("DEBUG")
 
 INFERENCE_URL = "https://api.dhruva.ai4bharat.org/services/inference"
 

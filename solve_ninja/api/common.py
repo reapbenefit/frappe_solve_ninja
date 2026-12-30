@@ -6,7 +6,6 @@ import frappe
 from werkzeug.wrappers import Response
 from datetime import date
 from datetime import datetime
-from frappe.utils import logger
 import pytz
 from http import HTTPStatus
 from samaaja.api.common import custom_response
@@ -21,12 +20,13 @@ from solve_ninja.access import (
     limit_calls,
     limit_visitors,
     may_act_for,
+    page_bounds,
     require_act_for,
     require_own_mobile,
 )
 
-logger.set_log_level("DEBUG")
 logger = frappe.logger("api", allow_site=True, file_count=50)
+logger.setLevel("DEBUG")
 
 
 import frappe
@@ -937,20 +937,17 @@ def delete_event(event):
     return event.name
 
 @frappe.whitelist(allow_guest=True)
-def search_users_(filters=None, raw=None, page_length=10, start=0):
+def search_users_(filters=None, page_length=None, start=0):
+    limit_visitors("member_lists", limit=3000)
     conditions = ""
     values = {}
-    start = frappe.utils.cint(start)
-    page_length = frappe.utils.cint(page_length)
     filters = json.loads(filters) if filters else {}
-    if page_length:
-        limit = f"LIMIT {page_length}"
-        offset = f"OFFSET {start}"
-    if raw:
-        offset = ''
-        limit = ''
+    page_length, start = page_bounds(page_length, start, default=100 if filters else 10)
+    limit = f"LIMIT {page_length}"
+    offset = f"OFFSET {start}"
     if filters:
-        limit = ""
+        # Some filters are applied below, so the page is cut at the end.
+        limit = offset = ""
         # # if filters.get("organization") and "System Manager" not in frappe.get_roles():
         if filters.get("organization"):
             conditions += " and u.org_id = %(organization)s"
@@ -991,7 +988,7 @@ def search_users_(filters=None, raw=None, page_length=10, start=0):
                         """
         , values, as_dict=True)
     for count, data in enumerate(users, 1):
-        data["sr"] = count+start
+        data["sr"] = count if filters else count + start
         
     # users_recent_rank = get_ninja_recent_rank(filters.get("recent_rank_based_on")) if filters else get_ninja_recent_rank(limit=limit, offset=offset)
     if filters and filters.get("recent_rank_based_on"):
@@ -1030,8 +1027,7 @@ def search_users_(filters=None, raw=None, page_length=10, start=0):
             if add_user:
                 users_.append(user)
         users = users_
-        if not filters or filters.get("recent_rank_based_on"):
-            users = users[0:page_length]
+        users = users[start:start + page_length]
     for user in users:
         user.pop("name", None)  # contains the phone number
     return users
