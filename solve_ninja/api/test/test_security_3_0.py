@@ -9,7 +9,9 @@ import frappe
 
 from solve_ninja.api import consent, events_metadata, opportunity
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
+from solve_ninja.api.v1 import mentorship_request
 from solve_ninja.services.community_help_manager import CommunityHelpManager
+from solve_ninja.solve_ninja.doctype.glific_settings.glific_settings import GlificSettings
 
 ADULT = {"consent_type": "adult_self", "document_type": "Adult", "age_band": "18_plus"}
 
@@ -58,6 +60,23 @@ class TestPinsAndHelp(Group2TestCase):
 		).insert(ignore_permissions=True)
 		frappe.set_user("Guest")
 		self.assertEqual(opportunity.get_opportunity_doc("Security test"), {"name": kind.name, "type": kind.type})
+
+	def test_ending_a_mentorship_sends_no_feedback_link(self):
+		self.assertFalse(hasattr(mentorship_request, "get_mentorship_request_for_feedback"))
+		request = frappe.new_doc("Mentorship Request")
+		for state in ("Mentorship Completed", "Mentee Dropped-Out"):
+			request.workflow_state = state
+			before = frappe._dict(workflow_state="Mentorship Active")
+			with (
+				self.subTest(state=state),
+				patch.object(request, "get_doc_before_save", return_value=before),
+				patch.object(request, "add_comment") as comment,
+				patch.object(request, "auto_assign_mentor"),
+				patch.object(GlificSettings, "send_hsm_message") as send,
+			):
+				request.on_update()
+				send.assert_not_called()
+				comment.assert_called_once()
 
 	def test_help_requests_do_not_return_the_phone(self):
 		name = self.help_request()

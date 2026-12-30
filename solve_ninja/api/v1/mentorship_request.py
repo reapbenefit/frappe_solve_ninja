@@ -1,5 +1,6 @@
 import frappe
 from samaaja.api.common import custom_response
+from solve_ninja.access import limit_visitors
 from solve_ninja.models.result import Result
 from solve_ninja.services.mentorship_request_manager import MentorshipRequestManager
 from solve_ninja.utils import log_integration_request, parse_request_data
@@ -36,6 +37,7 @@ def create():
 	Returns:
 	- Success message with created record ID or error details
 	"""
+	limit_visitors("mentorship_request", limit=100)
 	try:
 		request_data = parse_request_data()
 		return MentorshipRequestManager.create(request_data).to_custom_response()
@@ -69,29 +71,3 @@ def create():
 			status_code=500,
 			error=True,
 		)
-
-@frappe.whitelist(allow_guest=True)
-def get_mentorship_request_for_feedback(request_id):
-	"""
-	Get mentorship request data for feedback forms.
-	Whitelisted for guest access so feedback forms can prefill data.
-	"""
-	try:
-		if not request_id:
-			frappe.throw("Request ID is required", frappe.ValidationError)
-		if not frappe.db.exists("Mentorship Request", request_id):
-			frappe.throw("Mentorship request not found", frappe.DoesNotExistError)
-		mentorship_request = frappe.get_doc("Mentorship Request", request_id)
-		return {
-			"mentor_name": mentorship_request.mentor_name or "",
-			"mentee": mentorship_request.mentee or "",
-			"mentee_name": mentorship_request.mentee or "",
-			"request_id": request_id,
-		}
-	except Exception as e:
-		frappe.log_error(
-			f"Error in get_mentorship_request_for_feedback: {str(e)}\n{frappe.get_traceback()}",
-			"Mentorship Request Feedback API Error",
-		)
-		frappe.throw(f"Failed to retrieve mentorship request data: {str(e)}")
-

@@ -88,7 +88,6 @@ READ_DEFAULTS: dict[str, dict[str, Any]] = {
 	"solve_ninja.api.v1.mentor.get_chapter_lead": {"page_length": 1, "start": 0},
 	"solve_ninja.api.v1.leaderboard.get_top_reviewed_users": {"page_length": 1, "start": 0, "days": 30},
 	"solve_ninja.api.v1.automated_cohort.get_monthly_cohort_period": {},
-	"solve_ninja.api.v1.mentorship_request.get_mentorship_request_for_feedback": {"request_id": "__smoke__"},
 	"solve_ninja.api.v1.ninjas.get_ninja_listing": {"page_length": 1, "start": 0},
 	"solve_ninja.api.v1.ninjas.get_ninja_listing_skill_options": {},
 	"solve_ninja.api.v1.initiative_request.get_cities": {},
