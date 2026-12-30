@@ -4,6 +4,8 @@ from frappe import qb
 from frappe.query_builder.functions import Count, Sum
 from samaaja.api.common import custom_response
 
+from solve_ninja.access import hide_contact_names
+
 @frappe.whitelist(allow_guest=True)
 def get_city_wise_ninja_stats(page_length=10, start=0, days=60):
     """

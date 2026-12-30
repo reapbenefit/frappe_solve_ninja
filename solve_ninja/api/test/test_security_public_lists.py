@@ -12,7 +12,8 @@ from solve_ninja.api import common, leaderboard
 from solve_ninja.api import user as user_api
 from solve_ninja.api.test.test_security_group2 import Group2TestCase
 from solve_ninja.api.marketplace_utils import fetch_authors
-from solve_ninja.api.v1 import ninjas, samaaj_data
+from solve_ninja.api.v1 import leaderboard as leaderboard_v1
+from solve_ninja.api.v1 import marketplace, mentor, ninja_query_utils, ninjas, samaaj_data
 
 
 class TestPublicLists(Group2TestCase):
@@ -142,6 +143,41 @@ class TestPublicLists(Group2TestCase):
 			with self.subTest(list=name):
 				self.assertNotIn(mobile, text)
 		self.assertIn("Solve Ninja", rows["directory"])
+
+	def test_every_other_list_works_and_hides_old_numbers(self):
+		mobile = "919876543210"
+		org = frappe.get_all("User Organization", pluck="name", limit=1)[0]
+		self.event(self.me.name)
+		frappe.db.set_value("Events", {"user": self.me.name}, "date_of_action", frappe.utils.now_datetime())
+		frappe.db.set_value("User", self.me.name, {"full_name": mobile, "username": f"{mobile}-abc123"})
+		flags = {"publish_status": "Publish", "is_ninja_in_focus": 1, "is_mentor": 1, "is_city_chapter_lead": 1, "org_id": org}
+		frappe.db.set_value("User Metadata", self.me.name, flags)
+		frappe.set_user("Guest")
+		pages = {
+			"focus": marketplace.get_ninjas_in_focus,
+			"mentors": mentor.get_mentors,
+			"chapter leads": mentor.get_chapter_lead,
+			"homepage": lambda: leaderboard_v1.get_top_reviewed_users(page_length=100, days=3650),
+		}
+		for name, call in pages.items():
+			with self.subTest(list=name):
+				reply = call()
+				self.assertEqual(reply.status_code, 200)
+				text = reply.get_data(as_text=True)
+				self.assertNotIn(mobile, text)
+				if name != "homepage":  # the newest are first there, so this member is on the page
+					self.assertIn("Solve Ninja", text)
+		for name, rows in (
+			("organisation top", ninja_query_utils.fetch_top_ninjas_by_org([org], 30)),
+			("organisation members", ninja_query_utils.fetch_organization_ninjas({"organization": org})),
+			("campaigns", leaderboard.get_campaigns()),
+		):
+			with self.subTest(list=name):
+				rows = [{key: value for key, value in row.items() if key != "name"} for row in rows] if isinstance(rows, list) else rows
+				text = json.dumps(rows, default=str)
+				self.assertNotIn(mobile, text)
+				if name != "campaigns":
+					self.assertIn("Solve Ninja", text)
 
 	def test_name_helpers(self):
 		for name, left in (("Asha", "Asha"), ("9876543210", ""), ("Asha (98765 43210)", "Asha"), ("a@b.org", ""), (None, "")):
