@@ -18,7 +18,7 @@
  "list_columns": [],
  "login_required": 0,
  "max_attachment_size": 0,
- "modified": "2026-07-14 13:26:30.778514",
+ "modified": "2026-12-30 04:44:38.000000",
  "modified_by": "gauthamraje@reapbenefit.org",
  "module": "Solve Ninja",
  "name": "solve-event-registration",
@@ -96,19 +96,6 @@
    "options": "Solve Event",
    "read_only": 0,
    "reqd": 1,
-   "show_in_filter": 0
-  },
-  {
-   "allow_read_on_all_link_options": 0,
-   "fieldname": "user",
-   "fieldtype": "Link",
-   "hidden": 0,
-   "label": "User",
-   "max_length": 0,
-   "max_value": 0,
-   "options": "User",
-   "read_only": 1,
-   "reqd": 0,
    "show_in_filter": 0
   },
   {
