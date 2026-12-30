@@ -287,6 +287,8 @@ def add_user():
 
         # Check if user already exists
         if frappe.db.exists("User", {"mobile_no": mobile}):
+            # Same limit as the profile lookup: the reply shows the number is registered.
+            limit_visitors("add_user_existing", limit=60)
             frappe.throw(f"User with mobile number {mobile} already exists.", frappe.DuplicateEntryError)
 
         # When program_id is provided, set org_id to Program name (shared ID with

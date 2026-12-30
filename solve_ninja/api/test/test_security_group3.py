@@ -170,6 +170,17 @@ class TestPaidFunctions(Group2TestCase):
 				with self.request(), self.assertRaises(frappe.TooManyRequestsError):
 					call()
 
+	def test_sign_up_cannot_be_used_to_look_up_many_numbers(self):
+		key = frappe.cache.make_key("limit:add_user_existing:unknown")
+		frappe.cache.set(key, 60, ex=60)
+		self.addCleanup(frappe.cache.delete, key)
+		frappe.set_user("Guest")
+		with patch.object(frappe.local, "request_ip", None, create=True), self.request():
+			frappe.local.form_dict = frappe._dict(mobile=self.other.mobile_no, first_name="Test")
+			reply = common.add_user().get_data(as_text=True)
+		self.assertIn("Too many attempts", reply)
+		self.assertNotIn("already exists", reply)
+
 	def test_long_messages_are_refused_and_normal_ones_answered(self):
 		frappe.set_user("Guest")
 		reply = MagicMock(return_value={"session_id": "x"})
