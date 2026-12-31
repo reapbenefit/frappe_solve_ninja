@@ -80,6 +80,22 @@ class TestLifecycleRules(IntegrationTestCase):
 		self.assertEqual(decide_level_decay(3, 10), 3)
 
 
+class TestLifecycleLogInsert(LifecycleTestCase):
+	def test_same_ninja_rows_get_increasing_creation(self):
+		ninja = self.make_ninja("2", ACTIVE)
+		changed_on = now_datetime()
+		lifecycle.insert_log_rows(
+			[
+				lifecycle.make_log_row(ninja, 2, ACTIVE, 2, DORMANT, lifecycle.REASON_DORMANT, changed_on),
+				lifecycle.make_log_row(ninja, 2, DORMANT, 1, DORMANT, lifecycle.REASON_HOURS_BELOW, changed_on),
+			]
+		)
+		rows = self.logs(ninja)
+		self.assertEqual([row.reason for row in rows], [lifecycle.REASON_DORMANT, lifecycle.REASON_HOURS_BELOW])
+		self.assertGreater(get_datetime(rows[1].creation), get_datetime(rows[0].creation))
+		self.assertEqual(mis.state_as_of(changed_on, [ninja])[ninja], ("1", DORMANT))
+
+
 class LifecycleTestCase(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -131,7 +147,7 @@ class LifecycleTestCase(IntegrationTestCase):
 		return frappe.get_all(
 			"Ninja Lifecycle Log",
 			filters={"ninja": name},
-			fields=["reason", "from_level", "to_level", "from_status", "to_status", "changed_on"],
+			fields=["reason", "from_level", "to_level", "from_status", "to_status", "changed_on", "creation"],
 			order_by="changed_on asc, creation asc",
 		)
 
@@ -318,10 +334,9 @@ class TestMonthlyJob(LifecycleTestCase):
 		self.assertEqual(
 			(self.profile(went_dormant).ninja_status, self.profile(went_dormant).ninja_level), (DORMANT, "1")
 		)
-		self.assertCountEqual(
-			[log.reason for log in self.logs(went_dormant) if log.reason != "Initial Setup"],
-			["Dormant 12 Months", "Hours Below 30"],
-		)
+		dormant_logs = [log for log in self.logs(went_dormant) if log.reason != "Initial Setup"]
+		self.assertEqual([log.reason for log in dormant_logs], ["Dormant 12 Months", "Hours Below 30"])
+		self.assertGreater(get_datetime(dormant_logs[1].creation), get_datetime(dormant_logs[0].creation))
 		self.assertEqual((self.profile(level_3).ninja_status, self.profile(level_3).ninja_level), (INACTIVE, "3"))
 		self.assertEqual(self.profile(alumni).ninja_status, ALUMNI)
 		self.assertEqual(self.profile(never_acted).ninja_status, INACTIVE)
@@ -342,6 +357,19 @@ class TestMonthlyJob(LifecycleTestCase):
 		}
 		self.assertNotIn(dormant_all_month, snapshots)
 		self.assertIn(went_dormant, snapshots)
+
+		row = snapshots[went_dormant]
+		self.assertEqual(
+			(
+				row.level_start,
+				row.status_start,
+				row.level_end,
+				row.status_end,
+				row.level_changed,
+				row.status_changed,
+			),
+			("2", ACTIVE, "1", DORMANT, 1, 1),
+		)
 
 		row = snapshots[went_inactive]
 		self.assertEqual((row.status_start, row.status_end, row.status_changed), (ACTIVE, INACTIVE, 1))

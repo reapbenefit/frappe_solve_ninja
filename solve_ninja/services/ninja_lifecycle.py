@@ -13,6 +13,8 @@ Rules (MIS requirements):
 Every level / status change is recorded in Ninja Lifecycle Log.
 """
 
+from datetime import timedelta
+
 import frappe
 from frappe.utils import add_months, cint, flt, get_datetime, now_datetime
 
@@ -163,7 +165,12 @@ def make_log_row(ninja, from_level, from_status, to_level, to_status, reason, ch
 
 
 def insert_log_rows(rows):
-	"""Bulk insert Ninja Lifecycle Log rows (dicts from make_log_row)."""
+	"""Bulk insert Ninja Lifecycle Log rows (dicts from make_log_row).
+
+	Rows for the same ninja keep the given order. Each later row gets a later
+	creation time so snapshot reads can tell which change happened last when
+	several rows share one changed_on.
+	"""
 	if not rows:
 		return
 	now = now_datetime()
@@ -185,26 +192,32 @@ def insert_log_rows(rows):
 		"from_status",
 		"to_status",
 	]
-	values = [
-		(
-			frappe.generate_hash(length=10),
-			now,
-			now,
-			user,
-			user,
-			0,
-			0,
-			row["ninja"],
-			row["changed_on"],
-			row["reason"],
-			row.get("event"),
-			row.get("from_level"),
-			row.get("to_level"),
-			row.get("from_status"),
-			row.get("to_status"),
+	seen = {}
+	values = []
+	for row in rows:
+		ninja = row["ninja"]
+		offset = seen.get(ninja, 0)
+		seen[ninja] = offset + 1
+		created = now + timedelta(microseconds=offset)
+		values.append(
+			(
+				frappe.generate_hash(length=10),
+				created,
+				created,
+				user,
+				user,
+				0,
+				offset,
+				row["ninja"],
+				row["changed_on"],
+				row["reason"],
+				row.get("event"),
+				row.get("from_level"),
+				row.get("to_level"),
+				row.get("from_status"),
+				row.get("to_status"),
+			)
 		)
-		for row in rows
-	]
 	frappe.db.bulk_insert(LOG_DOCTYPE, fields, values)
 
 
