@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from frappe.utils import get_datetime
 import time
 import psutil
+from solve_ninja.access import NO_NAME, name_without_contacts
 from solve_ninja.api.user import update_user_creation_field
 from solve_ninja.api.common import update_user_metadata, update_ninja_profile
 from solve_ninja.utils import find_user_by_mobile, validate_and_normalize_mobile
@@ -373,11 +374,13 @@ SELECT
   c.inserted_at,
   c.language,
   pref.value AS preferred_name,
+  nm.value AS field_name,
   gen.value AS gender,
   pin.value AS pincode,
   yob.value AS year_of_birth
 FROM `{GLIFIC_BQ_DATASET}.contacts` c
 LEFT JOIN UNNEST(c.fields) pref ON pref.label = 'preferred_name'
+LEFT JOIN UNNEST(c.fields) nm ON nm.label = 'name'
 LEFT JOIN UNNEST(c.fields) gen ON gen.label = 'Gender'
 LEFT JOIN UNNEST(c.fields) pin ON pin.label = 'pincode'
 LEFT JOIN UNNEST(c.fields) yob ON yob.label = 'year_of_birth'
@@ -453,10 +456,25 @@ def _bq_contact_row_to_dict(row):
 	return row
 
 
+def _usable_bq_name(value):
+	"""Return a public-safe name, or empty when the value is blank or a contact."""
+	cleaned = name_without_contacts(value)
+	return cleaned or ""
+
+
+def _first_name_from_bq_row(row):
+	"""Pick preferred name, then flow name, then WhatsApp/contact name, else Solve Ninja."""
+	row = _bq_contact_row_to_dict(row)
+	for key in ("preferred_name", "field_name", "contact_name"):
+		name = _usable_bq_name(row.get(key))
+		if name:
+			return name
+	return NO_NAME
+
+
 def _user_data_from_bq_row(row, mobile):
 	row = _bq_contact_row_to_dict(row)
-	first_name = row.get("preferred_name") or row.get("contact_name") or mobile
-	first_name = str(first_name).strip() if first_name else mobile
+	first_name = _first_name_from_bq_row(row)
 	return {
 		"mobile": mobile,
 		"first_name": first_name,
@@ -632,11 +650,13 @@ SELECT
   ANY_VALUE(c.inserted_at) AS inserted_at,
   ANY_VALUE(c.language) AS language,
   ANY_VALUE(pref.value) AS preferred_name,
+  ANY_VALUE(nm.value) AS field_name,
   ANY_VALUE(gen.value) AS gender,
   ANY_VALUE(pin.value) AS pincode,
   ANY_VALUE(yob.value) AS year_of_birth
 FROM `{GLIFIC_BQ_DATASET}.contacts` c
 LEFT JOIN UNNEST(c.fields) pref ON pref.label = 'preferred_name'
+LEFT JOIN UNNEST(c.fields) nm ON nm.label = 'name'
 LEFT JOIN UNNEST(c.fields) gen ON gen.label = 'Gender'
 LEFT JOIN UNNEST(c.fields) pin ON pin.label = 'pincode'
 LEFT JOIN UNNEST(c.fields) yob ON yob.label = 'year_of_birth'
